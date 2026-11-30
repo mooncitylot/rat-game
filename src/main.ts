@@ -6,8 +6,8 @@ import { Human } from './human';
 import { Fleet, setCarNight } from './cars';
 import { Trains } from './trains';
 import { buildBusStops } from './transit';
-import { InkPipeline } from './ink';
-import { Rat, MAX_FUEL } from './rat';
+import { InkPipeline, markHeat } from './ink';
+import { Rat, MAX_FUEL, MAX_CLOAK } from './rat';
 import { buildCity, loadCity } from './city';
 import { MapView } from './mapview';
 import { Judges, type Verdict } from './pageant';
@@ -134,6 +134,7 @@ scene.add(rat.group);
 
 const cats = world.catRoutes.map((route, i) => {
   const cat = new Cat(gradient, [0xc9803a, 0x55545e, 0x24222a][i % 3], route, i + 1);
+  markHeat(cat.group);
   scene.add(cat.group);
   return cat;
 });
@@ -149,11 +150,13 @@ const CAR_RADIUS = 140;
 for (let i = 0; i < PEDS && world.walkStarts.length; i++) {
   const start = world.walkStarts[Math.floor((i * world.walkStarts.length) / PEDS)];
   const h = new Human(gradient, world.walkNet, start, i % 2 ? 1 : -1, scene, i + 1);
+  markHeat(h.group);
   scene.add(h.group);
   humans.push(h);
 }
 
 const crowd = new Crowd(gradient, world.walkNet, world.walkStarts, CROWD, CROWD_RADIUS);
+markHeat(crowd.group);
 scene.add(crowd.group);
 
 // traffic
@@ -327,6 +330,14 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') toggleMap();
   if (e.code === 'Escape' && mapView?.open) mapView.setOpen(false);
   if (e.code === 'KeyN') atmo.skipHours(1);
+  if (e.code === 'KeyC' && !mapView?.open) {
+    if (rat.toggleCloak()) sfx.cloak(rat.cloaked);
+  }
+  if (e.code === 'KeyV' && !mapView?.open) {
+    ink.thermal = !ink.thermal;
+    sfx.vision(ink.thermal);
+    $('vision').classList.toggle('on', ink.thermal);
+  }
   if (e.code === 'Backquote' || e.code === 'F3') {
     e.preventDefault();
     statsOn = !statsOn;
@@ -400,7 +411,8 @@ const two = (n: number) => String(n).padStart(2, '0');
 const camDist = Number(new URLSearchParams(location.search).get('dist') ?? 2.7);
 const BASE_FOV = 60;
 let stepT = 0;
-let lastFuel = '', lastClock = '', lastWx = '';
+let lastFuel = '', lastCloak = '', lastCloakState = '', lastClock = '', lastWx = '';
+let wasCloaked = false;
 
 // ---- compass strip + street name ----
 // north is -z, east is +x; the camera looks along (-sin yaw, -cos yaw), so the compass bearing is -yaw
@@ -648,6 +660,16 @@ function frame(now: number) {
   // (only touch the DOM when a value actually changes: style writes every frame cost layout time)
   const fuel = `${Math.round((rat.fuel / MAX_FUEL) * 100)}%`;
   if (fuel !== lastFuel) $('fuelbar').style.width = lastFuel = fuel;
+  if (wasCloaked && !rat.cloaked && rat.cloakCooldown > 0) sfx.cloak(false);
+  wasCloaked = rat.cloaked;
+  const cloakPct = `${Math.round((rat.cloak / MAX_CLOAK) * 100)}%`;
+  if (cloakPct !== lastCloak) $('cloakbar').style.width = lastCloak = cloakPct;
+  const cloakState = rat.cloaked ? 'on' : rat.cloakCooldown > 0 ? 'cd' : '';
+  if (cloakState !== lastCloakState) {
+    lastCloakState = cloakState;
+    $('cloak').classList.toggle('on', rat.cloaked);
+    $('cloak').classList.toggle('cd', rat.cloakCooldown > 0);
+  }
   if (toastTimer > 0 && (toastTimer -= realDt) <= 0) $('toast').classList.remove('on');
   if (judgeTimer > 0 && (judgeTimer -= realDt) <= 0) $('judges').classList.remove('on');
   const hh = Math.floor(env.hour), mm = Math.floor((env.hour % 1) * 60);

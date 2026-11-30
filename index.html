@@ -10,6 +10,12 @@
   #hud { position: fixed; top: 16px; left: 16px; font-size: 18px; letter-spacing: .08em; text-shadow: 2px 2px 0 #14121c; pointer-events: none; line-height: 1.6; }
   #fuel { width: 160px; height: 10px; border: 2px solid #efe6d2; box-shadow: 2px 2px 0 #14121c; margin-top: 4px; }
   #fuelbar { height: 100%; width: 100%; background: #ffb030; }
+  #cloak { width: 160px; height: 10px; border: 2px solid #efe6d2; box-shadow: 2px 2px 0 #14121c; margin-top: 5px; }
+  #cloakbar { height: 100%; width: 100%; background: #48e5ff; transition: background .15s; }
+  #cloak.on { border-color: #48e5ff; box-shadow: 0 0 8px rgba(72,229,255,.55), 2px 2px 0 #14121c; }
+  #cloak.cd #cloakbar { background: #ff5a6a; opacity: .65; }
+  #vision { display: none; margin-top: 4px; font-size: 13px; letter-spacing: .16em; color: #ff8c2a; }
+  #vision.on { display: block; }
   #hearts { color: #ff5a6a; font-size: 24px; letter-spacing: .15em; }
   #hearts .off { color: #4a3a48; }
   #clock { position: fixed; top: 16px; right: 16px; font-size: 18px; text-align: right; letter-spacing: .08em; text-shadow: 2px 2px 0 #14121c; pointer-events: none; }
@@ -65,6 +71,8 @@
 <div id="hud">
   <div id="hearts"></div>
   <div id="fuel"><div id="fuelbar"></div></div>
+  <div id="cloak"><div id="cloakbar"></div></div>
+  <div id="vision">◉ RAT VISION</div>
   <div>CARRYING <b id="carried">0</b> &nbsp;·&nbsp; NEST <b id="banked">0</b> / <span id="total">0</span></div>
   <div>STAR POWER <b id="stars">0</b> ★</div>
 </div>
@@ -75,7 +83,7 @@
 <div id="toast"></div>
 <div id="credit"></div>
 <div id="flash"></div>
-<div id="help">W run · A/D turn · S back up · SHIFT sprint · SPACE jump (hold to fly: spin tail like a helicopter) · run into a PIPE to climb (W/S, SPACE to leap off) · deliver cheese to the green manhole<br>camera follows the rat (MOUSE or Q/E to peek) · M map · N skip 1 hour · ` stats · gamepad supported</div>
+<div id="help">W run · A/D turn · S back up · SHIFT sprint · SPACE jump (hold to fly: spin tail like a helicopter) · C cloak · V rat vision · run into a PIPE to climb · deliver cheese to the green manhole<br>camera follows the rat (MOUSE or Q/E to peek) · M map · N skip 1 hour · ` stats · gamepad supported</div>
 <div id="start" class="loading"><div><h1>America's Next Top Rat</h1><p class="go">click to play</p><p class="wait">loading the city…</p><div class="bar"><i></i></div></div></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

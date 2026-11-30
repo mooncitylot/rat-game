@@ -162,7 +162,7 @@ export class Crowd {
       if (atCurb && !e.free && !pedestrianGo(t, e.axis)) go = 0; // wait for the walk signal
       if (w.s > CURB && w.s < e.len - CURB) go = w.pace * 1.2;
     }
-    if (d2 < 1.4 * 1.4 && rat.pos.y < 0.7) go = 0; // a rat underfoot: stop and stare
+    if (!rat.cloaked && d2 < 1.4 * 1.4 && Math.abs(rat.pos.y - w.y) < 0.7) go = 0; // a rat underfoot: stop and stare
     w.s += go * dt;
     if (w.s >= e.len) {
       w.s = e.len;

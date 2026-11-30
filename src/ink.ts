@@ -18,12 +18,14 @@ varying vec2 vUv;
 uniform sampler2D tColor;
 uniform sampler2D tNormal;
 uniform sampler2D tDepth;
+uniform sampler2D tHeat;
 uniform vec2 uRes;
 uniform float uNear;
 uniform float uFar;
 uniform float uTime;
 uniform float uLine;      // line width in px
 uniform float uDot;       // halftone cell size in px
+uniform float uThermal;   // 0..1 predator heat-vision blend
 uniform vec3 uInk;
 uniform vec3 uPaper;
 
@@ -95,20 +97,59 @@ void main() {
   // vignette
   col *= 1.0 - smoothstep(0.35, 1.1, edge) * 0.35;
 
+  // --- Predator-style Rat Vision (thermal heat signatures) ---
+  if (uThermal > 0.001) {
+    float cold = clamp(lum * 0.75 + (1.0 - smoothstep(4.0, 90.0, d0)) * 0.25, 0.0, 1.0);
+    vec3 bg = mix(vec3(0.015, 0.03, 0.16), vec3(0.07, 0.11, 0.42), cold);
+    bg = mix(bg, vec3(0.09, 0.38, 0.65), line * 0.65);
+    bg *= 0.93 + 0.07 * sin(gl_FragCoord.y * 1.6);
+
+    vec3 h0 = texture2D(tHeat, vUv).rgb;
+    float hMask = step(0.02, dot(h0, h0));
+    vec2 ho = px * 2.5;
+    float halo =
+      step(0.02, dot(texture2D(tHeat, vUv + vec2( ho.x, 0.0)).rgb, vec3(1.0))) +
+      step(0.02, dot(texture2D(tHeat, vUv + vec2(-ho.x, 0.0)).rgb, vec3(1.0))) +
+      step(0.02, dot(texture2D(tHeat, vUv + vec2(0.0,  ho.y)).rgb, vec3(1.0))) +
+      step(0.02, dot(texture2D(tHeat, vUv + vec2(0.0, -ho.y)).rgb, vec3(1.0)));
+    halo *= 0.25;
+
+    float core = clamp(abs(h0.b * 2.0 - 1.0), 0.0, 1.0);
+    vec3 hot = mix(vec3(0.88, 0.08, 0.18), vec3(1.0, 0.48, 0.05), smoothstep(0.0, 0.45, core));
+    hot = mix(hot, vec3(1.0, 0.94, 0.28), smoothstep(0.45, 0.85, core));
+    hot = mix(hot, vec3(1.0, 1.0, 0.94), smoothstep(0.85, 1.0, core));
+
+    vec3 therm = bg + vec3(0.55, 0.06, 0.18) * halo * (1.0 - hMask);
+    therm = mix(therm, hot, hMask);
+    therm *= 1.0 - smoothstep(0.4, 1.15, edge) * 0.45;
+    col = mix(col, therm, uThermal);
+  }
+
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
 }
 `;
 
+export const HEAT_LAYER = 1;
+
+/** Marks an object (and its descendants) as warm-blooded so Rat Vision renders its heat signature. */
+export function markHeat(obj: THREE.Object3D): void {
+  obj.traverse((o) => o.layers.enable(HEAT_LAYER));
+}
+
 export class InkPipeline {
   private rtColor: THREE.WebGLRenderTarget;
   private rtNormal: THREE.WebGLRenderTarget;
+  private rtHeat: THREE.WebGLRenderTarget;
   private quad: THREE.Mesh;
   private quadScene = new THREE.Scene();
   private quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private normalMat = new THREE.MeshNormalMaterial();
+  private heatMat = new THREE.MeshNormalMaterial({ depthTest: false, depthWrite: false });
   private mat: THREE.ShaderMaterial;
   private size = new THREE.Vector2();
+  private thermalMix = 0;
+  thermal = false;
   /** objects drawn in colour only (the sky, light beams): kept out of the normal pass so they don't get inked */
   readonly hide: THREE.Object3D[] = [];
 
@@ -122,6 +163,8 @@ export class InkPipeline {
     };
     this.rtColor = mk();
     this.rtNormal = mk();
+    this.rtHeat = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
+    this.rtHeat.texture.minFilter = this.rtHeat.texture.magFilter = THREE.LinearFilter;
     this.rtColor.texture.minFilter = this.rtColor.texture.magFilter = THREE.LinearFilter;
 
     this.mat = new THREE.ShaderMaterial({
@@ -133,12 +176,14 @@ export class InkPipeline {
         tColor: { value: this.rtColor.texture },
         tNormal: { value: this.rtNormal.texture },
         tDepth: { value: this.rtColor.depthTexture },
+        tHeat: { value: this.rtHeat.texture },
         uRes: { value: new THREE.Vector2(1, 1) },
         uNear: { value: 0.1 },
         uFar: { value: 300 },
         uTime: { value: 0 },
         uLine: { value: 1.2 },
         uDot: { value: 5 },
+        uThermal: { value: 0 },
         uInk: { value: new THREE.Color(0x14121c) },
         uPaper: { value: new THREE.Color(0xf6ecd4) },
       },
@@ -153,6 +198,7 @@ export class InkPipeline {
     const w = this.size.x, h = this.size.y;
     this.rtColor.setSize(w, h);
     this.rtNormal.setSize(w, h);
+    this.rtHeat.setSize(w, h);
     this.mat.uniforms.uRes.value.set(w, h);
     // keep line weight visually constant across pixel ratios
     this.mat.uniforms.uLine.value = Math.max(1, h / 900);
@@ -164,6 +210,9 @@ export class InkPipeline {
     this.mat.uniforms.uNear.value = camera.near;
     this.mat.uniforms.uFar.value = camera.far;
     this.mat.uniforms.uTime.value = time;
+    this.thermalMix += ((this.thermal ? 1 : 0) - this.thermalMix) * 0.22;
+    if (Math.abs(this.thermalMix - (this.thermal ? 1 : 0)) < 0.005) this.thermalMix = this.thermal ? 1 : 0;
+    this.mat.uniforms.uThermal.value = this.thermalMix;
 
     r.setRenderTarget(this.rtColor);
     r.render(scene, camera);
@@ -186,6 +235,24 @@ export class InkPipeline {
     for (const o of this.hide) o.visible = true;
     scene.background = bg;
     scene.fog = fog;
+
+    if (this.thermalMix > 0.001) {
+      const prevMask = camera.layers.mask;
+      camera.layers.set(HEAT_LAYER);
+      scene.background = null;
+      scene.fog = null;
+      scene.overrideMaterial = this.heatMat;
+      r.setRenderTarget(this.rtHeat);
+      r.setClearColor(0x000000, 0);
+      r.clear();
+      r.shadowMap.autoUpdate = false;
+      r.render(scene, camera);
+      r.shadowMap.autoUpdate = shadowAuto;
+      scene.overrideMaterial = null;
+      scene.background = bg;
+      scene.fog = fog;
+      camera.layers.mask = prevMask;
+    }
 
     r.setRenderTarget(null);
     r.render(this.quadScene, this.quadCam);

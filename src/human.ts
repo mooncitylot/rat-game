@@ -647,7 +647,7 @@ export class Human {
     const dx = rat.pos.x - this.pos.x, dz = rat.pos.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
     const busy = this.state === 'notice' || this.state === 'windup' || this.state === 'recover' || this.state === 'startle';
-    if (!busy && this.cooldown <= 0 && dist < REACH && rat.pos.y < 1.5) {
+    if (!busy && !rat.cloaked && this.cooldown <= 0 && dist < REACH && Math.abs(rat.pos.y - this.pos.y) < 1.5) {
       this.resume = this.state === 'pause' ? 'walk' : this.state;
       this.state = 'notice';
       this.timer = 0.28;
@@ -676,17 +676,28 @@ export class Human {
         break;
       case 'notice': {
         this.waitingAtCurb = false;
+        if (rat.cloaked) {
+          this.state = this.resume === 'cross' ? 'cross' : 'walk';
+          this.cooldown = Math.max(this.cooldown, 0.6);
+          break;
+        }
         this.timer -= dt;
         if (this.timer <= 0) {
           this.state = 'windup';
           this.timer = 0.65;
           this.target.set(rat.pos.x, rat.pos.y + 0.08, rat.pos.z); // aimed where you are NOW. Move.
           this.ring.visible = true;
-          this.ring.position.set(this.target.x, Math.max(this.target.y, 0.05) + 0.03, this.target.z);
+          this.ring.position.set(this.target.x, Math.max(this.target.y, this.pos.y + 0.05) + 0.03, this.target.z);
         }
         break;
       }
       case 'windup': {
+        if (rat.cloaked) {
+          this.ring.visible = false;
+          this.state = this.resume === 'cross' ? 'cross' : 'walk';
+          this.cooldown = Math.max(this.cooldown, 0.8);
+          break;
+        }
         this.timer -= dt;
         const k = 1 - this.timer / 0.65;
         this.ring.scale.setScalar(1.3 - 0.35 * k);

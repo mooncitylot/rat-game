@@ -8,6 +8,9 @@ const GRAVITY = 26;
 const TURN_RATE = 3.4; // rad/s at full left/right input
 const JUMP = 8.2;
 export const MAX_FUEL = 3; // seconds of rotor lift
+export const MAX_CLOAK = 5; // seconds of active camouflage
+const RECLOAK = 0.8; // cloak/sec regained while uncloaked
+const CLOAK_COOLDOWN = 2.5; // lockout seconds if cloak drains to zero
 const HUB_Y = 0.63; // tail rotor hub height above the back
 const HUB_Z = -0.03;
 const FLY_SPEED_MULT = 1.7; // top-speed boost while the rotor spins
@@ -46,6 +49,14 @@ export class Rat {
   fuel = MAX_FUEL;
   flying = false;
   jumped = false; // set for one frame when a jump starts (for sound)
+  cloak = MAX_CLOAK;
+  cloaked = false;
+  cloakCooldown = 0;
+
+  private cloakMat: THREE.MeshToonMaterial;
+  private cloakParts: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[]; shadow: boolean }[] = [];
+  private wasCloaked = false;
+  private cloakTime = 0;
 
   private pipe: Pipe | null = null;
   private cd = 0; // can't re-attach to a pipe for a moment after leaving one
@@ -69,7 +80,27 @@ export class Rat {
     this.tiara.visible = true;
   }
 
+  /** Toggle Predator-style active camouflage. Returns whether cloak state changed. */
+  toggleCloak(): boolean {
+    if (this.cloaked) {
+      this.cloaked = false;
+      return true;
+    }
+    if (this.cloakCooldown > 0 || this.cloak < 0.35) return false;
+    this.cloaked = true;
+    return true;
+  }
+
   constructor(gradient: THREE.DataTexture) {
+    this.cloakMat = new THREE.MeshToonMaterial({
+      color: 0x70f0ff,
+      emissive: 0x1a5870,
+      emissiveIntensity: 0.45,
+      gradientMap: gradient,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+    });
     const toon = (color: number) => new THREE.MeshToonMaterial({ color, gradientMap: gradient });
     const fur = toon(0x7d746c);
     const belly = toon(0xb9aea0);
@@ -170,12 +201,21 @@ export class Rat {
     this.group.rotation.order = 'YXZ';
     this.group.scale.setScalar(RAT_SCALE);
     this.group.add(this.body);
+
+    this.body.traverse((o) => {
+      if (o instanceof THREE.Mesh && o !== this.blur) {
+        this.cloakParts.push({ mesh: o, mat: o.material, shadow: o.castShadow });
+      }
+    });
   }
 
   spawn(p: THREE.Vector3): void {
     this.pos.copy(p);
     this.vy = 0;
     this.fuel = MAX_FUEL;
+    this.cloak = MAX_CLOAK;
+    this.cloaked = false;
+    this.cloakCooldown = 0;
     this.grounded = true;
     this.mode = 'walk';
     this.pipe = null;
@@ -214,6 +254,7 @@ export class Rat {
   update(dt: number, input: MoveInput, level: Level): void {
     this.hurt = Math.max(0, this.hurt - dt);
     this.cd = Math.max(0, this.cd - dt);
+    this.updateCloak(dt);
     const jumpEdge = input.jump && !this.prevJump;
     this.prevJump = input.jump;
 
@@ -281,6 +322,35 @@ export class Rat {
     }
 
     this.animate(dt);
+  }
+
+  private updateCloak(dt: number): void {
+    this.cloakTime += dt;
+    if (this.cloaked) {
+      this.cloak = Math.max(0, this.cloak - dt);
+      if (this.cloak <= 0) {
+        this.cloaked = false;
+        this.cloakCooldown = CLOAK_COOLDOWN;
+      }
+    } else if (this.cloakCooldown > 0) {
+      this.cloakCooldown = Math.max(0, this.cloakCooldown - dt);
+    } else {
+      this.cloak = Math.min(MAX_CLOAK, this.cloak + RECLOAK * dt);
+    }
+
+    if (this.cloaked !== this.wasCloaked) {
+      this.wasCloaked = this.cloaked;
+      for (const p of this.cloakParts) {
+        p.mesh.material = this.cloaked ? this.cloakMat : p.mat;
+        p.mesh.castShadow = this.cloaked ? false : p.shadow;
+      }
+    }
+    if (this.cloaked) {
+      // Predator active-camo shimmer: slightly more visible when moving fast or low on charge
+      const move = Math.min(1, this.speed / 7.5);
+      const low = this.cloak < 1.0 ? 0.14 * Math.abs(Math.sin(this.cloakTime * 28)) : 0;
+      this.cloakMat.opacity = 0.13 + move * 0.08 + Math.sin(this.cloakTime * 18) * 0.03 + low;
+    }
   }
 
   private climb(dt: number, input: MoveInput, jumpEdge: boolean, level: Level): void {

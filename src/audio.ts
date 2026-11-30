@@ -136,4 +136,15 @@ export class Sfx {
     this.burst(1800, 0.7, 0.14, 0.32, 0, 320);
     this.tone('sawtooth', 180, 45, 0.09, 0.25);
   }
+  /** Predator-style active-camo shimmer */
+  cloak(on: boolean): void {
+    this.tone('sine', on ? 320 : 1200, on ? 1400 : 280, 0.22, 0.14);
+    this.tone('triangle', on ? 640 : 900, on ? 2200 : 420, 0.18, 0.08, 0.03);
+    this.burst(on ? 2400 : 1400, 2.5, 0.16, 0.1, 0, on ? 4200 : 600);
+  }
+  /** Thermal vision visor switch */
+  vision(on: boolean): void {
+    this.tone('square', on ? 180 : 520, on ? 680 : 160, 0.12, 0.1);
+    this.tone('sine', on ? 880 : 440, on ? 1320 : 220, 0.16, 0.08, 0.05);
+  }
 }
