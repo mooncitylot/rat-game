@@ -2,6 +2,61 @@ import * as THREE from 'three';
 import type { Rat } from './rat';
 import { pedestrianGo } from './signals';
 import type { Ring } from './world';
+import {
+  BAG,
+  HAIR,
+  JACKET,
+  PANTS,
+  SCARF,
+  SHIRT,
+  SHOES,
+  SKIN,
+  SOCKS,
+  SOLES,
+  backpackGeo,
+  bareUpperArmLowerGeo,
+  beanieGeo,
+  beltGeo,
+  browsGeo,
+  buckleGeo,
+  capGeo,
+  coatSkirtGeo,
+  coffeeCupGeos,
+  collarLapelGeo,
+  crossbodyGeo,
+  earsGeo,
+  faceDarkGeo,
+  foreArmGeo,
+  glassesGeo,
+  hairGeo,
+  handGeo,
+  headGeo,
+  hipsGeo,
+  hoodieExtrasGeo,
+  innerShirtGeo,
+  neckGeo,
+  noseGeo,
+  pufferCollarGeo,
+  scarfGeo,
+  shinBareGeo,
+  shinPantsGeo,
+  shoeGeos,
+  shortSleeveGeo,
+  shortsKneeGeo,
+  shortsUpperGeo,
+  skirtGeo,
+  sockGeo,
+  thighGeo,
+  torsoGeo,
+  toteBagGeo,
+  upperArmGeo,
+  type HairStyle,
+  type HatStyle,
+  type ShoeStyle,
+  type TorsoStyle,
+} from './pedmodel';
+
+export { SKIN, HAIR, JACKET, PANTS };
 
 const SCALE = 1.2; // a ~1.8 m figure becomes ~2.2 m next to 2.6 m doors
 const REACH = 2.0; // how close the rat must be to get noticed
@@ -115,22 +170,13 @@ export class SidewalkNet implements Net {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Looks
+// Shared materials & RNG
 // ------------------------------------------------------------------------------------------------
 
-export const SKIN = [0xf1c8a5, 0xe3b088, 0xc98d62, 0xa56a43, 0x7a4a2e, 0x55331f];
-export const HAIR = [0x16110e, 0x2c1b12, 0x4a3022, 0x7a5232, 0xb98b4d, 0xd6c28a, 0x8a8a8a, 0xc0c0c0, 0x8a3a1c, 0x2fa6a0, 0xd94f8a];
-export const JACKET = [0x8a2f3a, 0x2f4a7a, 0x3a6a4a, 0xb08a3a, 0x5a3a7a, 0x3a3f4a, 0x9a5a2a, 0x2a6a6a, 0xd24a2e, 0xe0c24a, 0x4a4a52, 0xe8e2d0, 0x1c1c22];
-export const PANTS = [0x2a3550, 0x1c1c22, 0x4a4a52, 0x8a7a5a, 0x3a4a6a, 0x5a3a2a, 0x6a6a72];
-const SHOES = [0x17151a, 0xf2eee0, 0x4a2a1a, 0xc8321f, 0x2a3550];
-
-const geos = new Map<string, THREE.BufferGeometry>();
 const mats = new Map<string, THREE.MeshToonMaterial>();
-function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
-  let g = geos.get(key);
-  if (!g) geos.set(key, (g = make()));
-  return g;
-}
+const basicMats = new Map<number, THREE.MeshBasicMaterial>();
+const phoneGeo = new THREE.BoxGeometry(0.056, 0.11, 0.011);
+const phoneScreenGeo = new THREE.PlaneGeometry(0.048, 0.096);
 
 function rng(seed: number) {
   return () => {
@@ -139,8 +185,13 @@ function rng(seed: number) {
   };
 }
 
+function damp(cur: number, target: number, rate: number, dt: number): number {
+  return dt <= 0 ? target : cur + (target - cur) * (1 - Math.exp(-rate * dt));
+}
+
 type State = 'walk' | 'cross' | 'pause' | 'notice' | 'windup' | 'recover' | 'startle';
 type PauseKind = 'phone' | 'look' | 'stand';
+type OutfitKind = 'coat' | 'jacket' | 'puffer' | 'hoodie' | 'tee' | 'dress' | 'shorts';
 
 /**
  * A pedestrian: an articulated figure that walks the sidewalks, waits at the curb for the walk signal, crosses
@@ -160,6 +211,7 @@ export class Human {
   private pace: number; // preferred speed
   private speed = 0; // measured speed
   private lastPause = 0;
+  private waitingAtCurb = false;
 
   // behaviour
   private walker: { dir: 1 | -1 } = { dir: 1 };
@@ -175,9 +227,12 @@ export class Human {
   private lunge = new THREE.Vector2();
   private ring: THREE.Mesh;
 
-  // look
-  private phone: THREE.Mesh;
+  // look & props
+  private phone: THREE.Group;
+  private coffee: THREE.Group | null = null;
+  private skirt: THREE.Mesh | null = null;
   private stepLen: number;
+  private stanceSide: -1 | 1;
 
   // rig
   private root = new THREE.Group();
@@ -199,9 +254,14 @@ export class Human {
       if (!m) mats.set(key, (m = new THREE.MeshToonMaterial({ color: c, gradientMap: gradient })));
       return m;
     };
-    const part = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0) => {
+    const basic = (c: number) => {
+      let m = basicMats.get(c);
+      if (!m) basicMats.set(c, (m = new THREE.MeshBasicMaterial({ color: c })));
+      return m;
+    };
+    const part = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0, shadow = true) => {
       const mesh = new THREE.Mesh(g, m);
-      mesh.castShadow = true;
+      mesh.castShadow = shadow;
       mesh.position.set(x, y, z);
       parent.add(mesh);
       return mesh;
@@ -216,117 +276,228 @@ export class Human {
     // ---- who they are ----
     const skin = toon(pick(SKIN));
     const hairColor = pick(HAIR);
-    const kind = pick(['coat', 'coat', 'jacket', 'jacket', 'jacket', 'tee', 'dress', 'shorts'] as const);
-    const top = pick(JACKET);
+    const hairM = toon(hairColor);
+    const kind: OutfitKind = pick([
+      'coat', 'coat',
+      'jacket', 'jacket', 'jacket',
+      'puffer', 'puffer',
+      'hoodie', 'hoodie',
+      'tee', 'dress', 'shorts',
+    ]);
+    const topC = pick(JACKET);
+    const innerC = pick(SHIRT);
     const pantsC = pick(PANTS);
-    const cloth = toon(top);
-    const pants = toon(kind === 'dress' ? pick([0x1c1c22, 0xd8b4a0, 0x2a3550]) : pantsC);
-    const shoe = toon(pick(SHOES));
-    const build = 0.92 + r() * 0.2; // height
-    const girth = 0.9 + r() * 0.3;
-    this.pace = 1.45 + r() * 0.8;
+    const shoeC = pick(SHOES);
+    const soleC = pick(SOLES);
+    const sockC = pick(SOCKS);
+
+    const cloth = toon(topC);
+    const innerCloth = toon(innerC);
+    const wearingTights = kind === 'dress' && r() < 0.45;
+    const pants = kind === 'dress'
+      ? (wearingTights ? toon(pick([0x1e1f26, 0x323644, 0x453540])) : skin)
+      : toon(pantsC);
+    const shoeM = toon(shoeC);
+    const soleM = toon(soleC);
+    const sockM = toon(sockC);
+
+    const build = 0.92 + r() * 0.18; // height variation
+    const girth = kind === 'dress' ? 0.88 + r() * 0.16 : 0.92 + r() * 0.24;
+    const isSlim = kind === 'dress' || girth < 0.98;
+    const isBulky = kind === 'puffer' || kind === 'coat';
+    const shortSleeves = kind === 'tee' || kind === 'shorts' || kind === 'dress';
+
+    this.pace = 1.45 + r() * 0.78;
     this.stepLen = 0.8 * build;
     this.timid = r() < 0.35;
-    const hairStyle = pick(['short', 'short', 'long', 'bun', 'bald', 'curly'] as const);
-    const hat = pick(['none', 'none', 'none', 'beanie', 'cap'] as const);
+    this.stanceSide = r() < 0.5 ? -1 : 1;
+
+    const hairStyle: HairStyle = pick([
+      'short', 'short', 'parted', 'parted',
+      'bob', 'long', 'long', 'ponytail', 'bun',
+      'curly', 'buzz', 'bald',
+    ]);
+    const hat: HatStyle = pick(['none', 'none', 'none', 'none', 'beanie', 'cap', 'cap']);
+    const shoeStyle: ShoeStyle =
+      kind === 'shorts' || kind === 'hoodie'
+        ? 'sneaker'
+        : kind === 'coat' || kind === 'puffer'
+          ? pick(['boot', 'boot', 'sneaker', 'loafer'])
+          : pick(['sneaker', 'sneaker', 'loafer', 'boot']);
+    const glasses = r() < 0.24;
 
     // ---- skeleton ----
     this.group.add(this.root);
     this.root.add(this.pelvis);
-    this.pelvis.position.y = 0.92; // hip height = leg length, so the feet land on y = 0
-    part(geo('hips', () => new THREE.CapsuleGeometry(0.13, 0.08, 4, 10).rotateZ(Math.PI / 2)), kind === 'dress' ? cloth : pants, this.pelvis, 0, 0.02, 0).scale.set(1, 1, 0.85);
+    this.pelvis.position.y = 0.94; // hip height = 0.44 thigh + 0.43 shin + 0.07 sole -> flat shoe sits flush at y = 0
 
-    // legs: thigh -> knee -> shin -> foot
+    // pelvis / hips + optional belt
+    const hipMesh = part(hipsGeo(isSlim), kind === 'dress' ? cloth : pants, this.pelvis);
+    hipMesh.scale.set(girth, 1, girth);
+    if (kind === 'jacket' || kind === 'tee' || kind === 'shorts') {
+      const beltColor = toon(pick([0x1c1a1e, 0x4f321e, 0x352b26]));
+      part(beltGeo(), beltColor, this.pelvis, 0, 0, 0, false).scale.set(girth, 1, girth);
+      part(buckleGeo(), toon(0xb8b2a2), this.pelvis, 0, 0, 0, false).scale.set(girth, 1, girth);
+    }
+
+    // coat tails or pleated dress skirt
+    if (kind === 'coat') {
+      this.skirt = part(coatSkirtGeo(), cloth, this.pelvis, 0, 0, 0);
+      this.skirt.scale.set(girth, 1, girth);
+    } else if (kind === 'dress') {
+      this.skirt = part(skirtGeo(), cloth, this.pelvis, 0, 0, 0);
+      this.skirt.scale.set(girth, 1, girth);
+    }
+
+    // legs: thigh -> knee -> shin -> foot (sculpted anatomy + 2-tone footwear)
+    const { upper: shoeUpper, sole: shoeSole } = shoeGeos(shoeStyle);
+    const hipHalf = 0.095 * Math.min(1.08, Math.max(0.92, girth));
     for (const side of [-1, 1]) {
-      const th = joint(this.pelvis, side * 0.095, 0, 0);
-      const shortsLeg = kind === 'shorts' || kind === 'dress';
-      part(geo('thigh', () => new THREE.CapsuleGeometry(0.078, 0.3, 4, 8)), shortsLeg && kind === 'dress' ? skin : pants, th, 0, -0.225, 0);
-      const kn = joint(th, 0, -0.46, 0);
-      part(geo('shin', () => new THREE.CapsuleGeometry(0.06, 0.31, 4, 8)), shortsLeg ? skin : pants, kn, 0, -0.23, 0);
-      const ft = joint(kn, 0, -0.46, 0);
-      part(geo('shoe', () => new THREE.BoxGeometry(0.1, 0.08, 0.26)), shoe, ft, 0, -0.03, 0.06);
+      const th = joint(this.pelvis, side * hipHalf, 0, 0);
+      if (kind === 'shorts') {
+        part(shortsUpperGeo(), pants, th);
+        part(shortsKneeGeo(), skin, th);
+      } else {
+        part(thighGeo(kind === 'dress' || isSlim), pants, th);
+      }
+
+      const kn = joint(th, 0, -0.44, 0);
+      if (kind === 'shorts') {
+        part(shinBareGeo(), skin, kn);
+        part(sockGeo(shoeStyle === 'sneaker'), sockM, kn, 0, 0, 0, false);
+      } else if (kind === 'dress') {
+        part(shinBareGeo(), pants, kn);
+        if (!wearingTights && shoeStyle === 'sneaker') part(sockGeo(false), sockM, kn, 0, 0, 0, false);
+      } else {
+        part(shinPantsGeo(), pants, kn);
+        if (shoeStyle !== 'boot') part(sockGeo(false), sockM, kn, 0, 0, 0, false);
+      }
+
+      const ft = joint(kn, 0, -0.43, 0);
+      part(shoeUpper, shoeM, ft);
+      part(shoeSole, shoeStyle === 'sneaker' ? soleM : toon(0x1a191f), ft, 0, 0, 0, false);
+
       this.thigh.push(th);
       this.knee.push(kn);
       this.foot.push(ft);
     }
 
-    // torso, neck, head
+    // torso, layered clothing details, neck, head
     this.pelvis.add(this.torso);
-    this.torso.position.y = 0.04;
-    const chest = part(geo('chest', () => new THREE.CapsuleGeometry(0.15, 0.3, 4, 10)), cloth, this.torso, 0, 0.3, 0);
-    chest.scale.set(1.2 * girth, 1, 0.78 * girth);
-    if (kind === 'coat') {
-      // long coat: a skirt hanging to the knee
-      part(geo('coat', () => new THREE.CylinderGeometry(0.19, 0.27, 0.62, 12, 1, true)), cloth, this.pelvis, 0, -0.26, 0).scale.set(girth, 1, 0.85 * girth);
-      this.torso.scale.y = 1;
-    } else if (kind === 'dress') {
-      part(geo('skirt', () => new THREE.CylinderGeometry(0.17, 0.3, 0.46, 14, 1, true)), cloth, this.pelvis, 0, -0.2, 0).scale.set(girth, 1, girth);
-    }
-    part(geo('neck', () => new THREE.CylinderGeometry(0.045, 0.05, 0.1, 8)), skin, this.torso, 0, 0.62, 0);
-    this.torso.add(this.head);
-    this.head.position.y = 0.66;
-    const skull = part(geo('skull', () => new THREE.SphereGeometry(0.12, 14, 12)), skin, this.head, 0, 0.09, 0);
-    skull.scale.set(0.92, 1.1, 1.0);
-    const eyeM = new THREE.MeshBasicMaterial({ color: 0x14121c });
-    for (const side of [-1, 1]) {
-      part(geo('eye', () => new THREE.SphereGeometry(0.014, 6, 5)), eyeM, this.head, side * 0.045, 0.1, 0.112);
-      part(geo('ear', () => new THREE.SphereGeometry(0.03, 6, 5)), skin, this.head, side * 0.108, 0.08, 0).scale.set(0.5, 1, 0.8);
-    }
-    part(geo('nose', () => new THREE.SphereGeometry(0.02, 6, 5)), skin, this.head, 0, 0.075, 0.118);
+    this.torso.position.y = 0.05;
+    const torsoStyle: TorsoStyle = kind === 'shorts' ? 'tee' : kind;
+    const chest = part(torsoGeo(torsoStyle), cloth, this.torso);
+    chest.scale.set(girth, 1, girth);
 
-    // hair
-    const hairM = toon(hairColor);
-    if (hairStyle !== 'bald' && hat !== 'beanie') {
-      const cap = part(geo('hair', () => new THREE.SphereGeometry(0.128, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58)), hairM, this.head, 0, 0.1, -0.008);
-      cap.scale.set(0.95, 1.1, 1.04);
-      if (hairStyle === 'long') part(geo('hairLong', () => new THREE.CapsuleGeometry(0.1, 0.16, 4, 8)), hairM, this.head, 0, -0.02, -0.07).scale.set(1.1, 1, 0.7);
-      if (hairStyle === 'bun') part(geo('bun', () => new THREE.SphereGeometry(0.05, 8, 6)), hairM, this.head, 0, 0.23, -0.06);
-      if (hairStyle === 'curly') {
-        for (let i = 0; i < 7; i++) {
-          const a = (i / 7) * Math.PI * 2;
-          part(geo('curl', () => new THREE.SphereGeometry(0.05, 6, 5)), hairM, this.head, Math.cos(a) * 0.09, 0.2, Math.sin(a) * 0.09);
-        }
-      }
+    if (kind === 'jacket' || kind === 'coat') {
+      part(innerShirtGeo(), innerCloth, this.torso, 0, 0, 0, false).scale.set(girth, 1, girth);
+      part(collarLapelGeo(), cloth, this.torso, 0, 0, 0, false).scale.set(girth, 1, girth);
+    } else if (kind === 'puffer') {
+      part(pufferCollarGeo(), cloth, this.torso, 0, 0, 0, false).scale.set(girth, 1, girth);
+    } else if (kind === 'hoodie') {
+      part(hoodieExtrasGeo(), cloth, this.torso, 0, 0, 0, false).scale.set(girth, 1, girth);
+    }
+
+    part(neckGeo(), skin, this.torso);
+
+    // head & sculpted face
+    this.torso.add(this.head);
+    this.head.position.set(0, 0.6, 0.008);
+    part(headGeo(), skin, this.head);
+    part(noseGeo(), skin, this.head, 0, 0, 0, false);
+    part(earsGeo(), skin, this.head, 0, 0, 0, false);
+    part(faceDarkGeo(), basic(0x18151e), this.head, 0, 0, 0, false);
+    part(browsGeo(), hairStyle === 'bald' ? toon(0x3a2c22) : hairM, this.head, 0, 0, 0, false);
+    if (glasses) {
+      part(glassesGeo(), basic(0x181820), this.head, 0, 0, 0, false);
+    }
+
+    // hair & headwear
+    const showHair = hairStyle !== 'bald' && hat !== 'beanie';
+    if (showHair) {
+      // Under a baseball cap, long/bob/ponytail hair still peeks out, while puffy curls tuck cleanly
+      const effectiveHair: HairStyle = hat === 'cap' && (hairStyle === 'curly' || hairStyle === 'parted' || hairStyle === 'bun') ? 'short' : hairStyle;
+      const hg = hairGeo(effectiveHair);
+      if (hg) part(hg, hairM, this.head);
     }
     if (hat === 'beanie') {
-      part(geo('beanie', () => new THREE.SphereGeometry(0.135, 12, 9, 0, Math.PI * 2, 0, Math.PI * 0.6)), toon(pick(JACKET)), this.head, 0, 0.1, -0.005).scale.set(0.97, 1.08, 1.05);
+      const beanieC = toon(pick(JACKET));
+      part(beanieGeo(r() < 0.35), beanieC, this.head);
+      // Long hair still drapes below a beanie
+      if (hairStyle === 'long' || hairStyle === 'bob') {
+        const hg = hairGeo(hairStyle);
+        if (hg) part(hg, hairM, this.head);
+      }
     } else if (hat === 'cap') {
-      const capC = toon(pick(JACKET));
-      part(geo('capTop', () => new THREE.SphereGeometry(0.13, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)), capC, this.head, 0, 0.11, 0).scale.set(0.97, 1, 1.05);
-      part(geo('capBrim', () => new THREE.BoxGeometry(0.2, 0.012, 0.13)), capC, this.head, 0, 0.115, 0.13);
+      // Classic Wrigleyville cap palette (Cubs royal blue, red, charcoal, cream, forest)
+      const capC = toon(pick([0x14387d, 0x14387d, 0xb8292f, 0x24262e, 0xe4decb, 0x26543c, 0x4b4e58]));
+      part(capGeo(), capC, this.head);
     }
 
-    // arms: shoulder -> elbow -> hand
-    const sleeveUpper = kind === 'tee' ? cloth : cloth;
-    const sleeveLower = kind === 'tee' || kind === 'dress' ? skin : cloth;
-    for (const side of [-1, 1]) {
-      const sh = joint(this.torso, side * 0.235 * girth, 0.52, 0);
-      part(geo('shoulder', () => new THREE.SphereGeometry(0.06, 8, 6)), cloth, sh);
-      part(geo('upperArm', () => new THREE.CapsuleGeometry(0.05, 0.22, 4, 8)), sleeveUpper, sh, 0, -0.16, 0);
-      const el = joint(sh, 0, -0.32, 0);
-      part(geo('foreArm', () => new THREE.CapsuleGeometry(0.043, 0.2, 4, 8)), sleeveLower, el, 0, -0.14, 0);
-      part(geo('hand', () => new THREE.SphereGeometry(0.05, 8, 6)), skin, el, 0, -0.29, 0);
+    // arms: shoulder -> elbow -> sculpted hand
+    const shoulderX = (kind === 'puffer' ? 0.208 : kind === 'dress' ? 0.184 : 0.194) * girth;
+    for (const side of [-1, 1] as const) {
+      const sh = joint(this.torso, side * shoulderX, 0.415, -0.005);
+      if (shortSleeves) {
+        part(shortSleeveGeo(), cloth, sh);
+        part(bareUpperArmLowerGeo(), skin, sh);
+      } else {
+        part(upperArmGeo(isBulky), cloth, sh);
+      }
+      const el = joint(sh, 0, -0.3, 0);
+      part(foreArmGeo(!shortSleeves, isBulky), shortSleeves ? skin : cloth, el);
+      part(handGeo(side), skin, el, 0, -0.265, 0);
       this.arm.push(sh);
       this.elbow.push(el);
     }
 
-    // accessories
+    // grounded accessories (with real straps!)
     const extra = r();
-    if (extra < 0.35) {
-      part(geo('pack', () => new THREE.BoxGeometry(0.28, 0.36, 0.15)), toon(pick(JACKET)), this.torso, 0, 0.34, -0.17 * girth);
+    const bagMat = toon(pick(BAG));
+    if (extra < 0.28) {
+      part(backpackGeo(), bagMat, this.torso).scale.set(girth, 1, girth);
+    } else if (extra < 0.46) {
+      part(crossbodyGeo(), bagMat, this.torso).scale.set(girth, 1, girth);
     } else if (extra < 0.6) {
-      part(geo('bag', () => new THREE.BoxGeometry(0.06, 0.2, 0.28)), toon(pick(JACKET)), this.torso, 0.3 * girth, 0.02, 0.0);
+      part(toteBagGeo(), bagMat, this.torso).scale.set(girth, 1, girth);
     }
 
+    // winter scarf on outer layers
+    if ((kind === 'coat' || kind === 'jacket' || kind === 'puffer') && r() < 0.34) {
+      part(scarfGeo(), toon(pick(SCARF)), this.torso, 0, 0, 0, false).scale.set(girth, 1, girth);
+    }
 
-    // phone
-    this.phone = part(geo('phone', () => new THREE.BoxGeometry(0.05, 0.1, 0.01)), new THREE.MeshBasicMaterial({ color: 0xcfe8ff }), this.elbow[1], 0, -0.3, 0.04);
+    // commuter coffee cup in left hand (~22% of pedestrians)
+    if (r() < 0.22) {
+      const cupGroup = new THREE.Group();
+      const { cup, lid } = coffeeCupGeos();
+      part(cup, toon(pick([0xf2ede0, 0xd8c3a2, 0x2f5e46])), cupGroup, 0, 0, 0, false);
+      part(lid, toon(0x1b1a20), cupGroup, 0, 0, 0, false);
+      // Positioned in the curled left hand, oriented upright when forearm is raised
+      cupGroup.position.set(0.008, -0.32, 0.04);
+      cupGroup.rotation.x = Math.PI * 0.45;
+      this.elbow[0].add(cupGroup);
+      this.coffee = cupGroup;
+    }
+
+    // smartphone (dark body + lit screen) held in right hand when checking phone
+    this.phone = new THREE.Group();
+    part(phoneGeo, basic(0x1b1d24), this.phone, 0, 0, 0, false);
+    const screen = new THREE.Mesh(phoneScreenGeo, basic(0xcfe8ff));
+    screen.position.z = 0.0062;
+    this.phone.add(screen);
+    this.phone.position.set(-0.01, -0.31, 0.045);
+    this.phone.rotation.x = -0.35;
     this.phone.visible = false;
+    this.elbow[1].add(this.phone);
 
     this.group.scale.setScalar(SCALE * build);
 
     // stomp telegraph (a red ring where the foot will land)
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.5, 28), new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+    this.ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.34, 0.5, 28),
+      new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
     this.ring.rotation.x = -Math.PI / 2;
     this.ring.visible = false;
     scene.add(this.ring);
@@ -349,7 +520,7 @@ export class Human {
     if (on === this.active) return;
     this.active = on;
     this.group.visible = on;
-    // off-screen pedestrians leave the scene graph (53 objects each × 400 adds up)
+    // off-screen pedestrians leave the scene graph
     if (on) this.home?.add(this.group);
     else {
       this.home = this.group.parent;
@@ -392,9 +563,13 @@ export class Human {
   /** Advance along the edge. Returns false if holding at the curb. */
   private advance(dt: number, t: number): boolean {
     let go = this.pace;
+    this.waitingAtCurb = false;
     if (this.edge.kind === 'cross') {
       const atCurb = this.s > CURB - 0.6 && this.s < CURB - 0.2;
-      if (atCurb && !this.edge.free && !pedestrianGo(t, this.edge.axis)) go = 0; // wait for the walk signal
+      if (atCurb && !this.edge.free && !pedestrianGo(t, this.edge.axis)) {
+        go = 0; // wait for the walk signal
+        this.waitingAtCurb = true;
+      }
       if (this.s > CURB && this.s < this.edge.len - CURB) go = this.pace * 1.2; // hurry across the street
     }
     this.s += go * dt;
@@ -439,6 +614,7 @@ export class Human {
         break;
       }
       case 'pause':
+        this.waitingAtCurb = false;
         this.timer -= dt;
         if (this.timer <= 0) {
           this.state = 'walk';
@@ -446,6 +622,7 @@ export class Human {
         }
         break;
       case 'notice': {
+        this.waitingAtCurb = false;
         this.timer -= dt;
         if (this.timer <= 0) {
           if (this.timid) {
@@ -531,96 +708,219 @@ export class Human {
   }
 
   // ------------------------------------------------------------------------------------------------
-  // animation
+  // natural biomechanical animation
   // ------------------------------------------------------------------------------------------------
 
-  private pose(_dt: number, _t: number): void {
-    const a = THREE.MathUtils.clamp(this.speed / 1.9, 0, 1.3); // walk amplitude
+  private pose(dt: number, _t: number): void {
+    const a = THREE.MathUtils.clamp(this.speed / 1.85, 0, 1.25); // walk amplitude
+    const idle = 1 - Math.min(1, a * 1.6);
     const w = this.phase;
     const tt = this.time;
+    const blend = 14; // smooth joint damping rate (snappy yet organic)
 
-    // ----- legs -----
+    // target pose registers
+    let rootY = Math.cos(w * 2) * 0.024 * a - 0.012 * a;
+    let pelvX = 0;
+    let pelvY = Math.sin(w) * 0.11 * a;
+    let pelvZ = Math.cos(w) * 0.032 * a + (this.stanceSide * 0.04 + Math.sin(tt * 0.55) * 0.015) * idle;
+
+    let torsoX = 0.06 * a + Math.sin(tt * 1.6) * 0.008;
+    let torsoY = -Math.sin(w) * 0.16 * a;
+    let torsoZ = -pelvZ * 0.7;
+
+    let headX = Math.sin(w * 2) * 0.014 * a;
+    let headY = this.waitingAtCurb
+      ? Math.sin(tt * 0.9) * 0.52 // glance left & right for traffic while waiting at curb
+      : Math.sin(tt * 0.55) * 0.42 * (a > 0.2 ? 0.28 : 1) * Math.max(0, Math.sin(tt * 0.23));
+    let headZ = -torsoZ * 0.5;
+
+    const thX = [0, 0];
+    const thZ = [0, 0];
+    const knX = [0, 0];
+    const ftX = [0, 0];
+    const armX = [0, 0];
+    const armZ = [-0.055, 0.055];
+    const elX = [-0.14, -0.14];
+
+    // ----- walking gait with heel-strike, stance cushion, and toe-off roll -----
     for (let i = 0; i < 2; i++) {
       const th = w + (i ? Math.PI : 0);
-      const swing = Math.sin(th) * 0.55 * a; // + is forward
-      const bend = a * (0.12 + 0.95 * Math.max(0, Math.cos(th)));
-      this.thigh[i].rotation.set(-swing, 0, 0);
-      this.knee[i].rotation.set(bend, 0, 0);
-      this.foot[i].rotation.set(-(this.thigh[i].rotation.x + this.knee[i].rotation.x) * 0.7, 0, 0);
-    }
-    this.root.position.y = Math.cos(w * 2) * 0.028 * a;
-    this.pelvis.rotation.set(0, Math.sin(w) * 0.13 * a, Math.sin(tt * 0.6) * 0.025 * (1 - Math.min(1, a)));
-    this.torso.rotation.set(0.05 * a + Math.sin(tt * 1.7) * 0.008, -Math.sin(w) * 0.2 * a, 0);
-    this.torso.scale.y = 1 + Math.sin(tt * 1.8) * 0.006;
+      const s = Math.sin(th);
+      const c = Math.cos(th);
+      // Forward leg swings forward (-X rot), stance leg pushes back (+X rot)
+      const swing = s * 0.48 * a;
+      // Swing-phase knee lift (c > 0) + light stance-phase shock-absorption bend
+      const swingBend = Math.max(0, c) * 0.88 * a;
+      const stanceBend = Math.max(0, -c) * 0.12 * a;
+      const bend = swingBend + stanceBend + 0.04 * a;
 
-    // ----- arms -----
+      // Natural ankle pitch: dorsiflex (toe up) near heel strike, plantarflex (toe push-off) behind body
+      const heelStrike = Math.max(0, s) * -0.18 * a;
+      const toeOff = Math.max(0, -s) * 0.26 * a;
+      const footLevel = -(-swing + bend) * 0.65;
+
+      // Relaxed contrapposto when idle: non-weight-bearing leg bends gently forward
+      const relaxed = (i === (this.stanceSide > 0 ? 0 : 1) ? 1 : 0) * idle;
+      thX[i] = -swing - 0.08 * relaxed;
+      thZ[i] = (i ? 1 : -1) * 0.025 * idle;
+      knX[i] = bend + 0.16 * relaxed;
+      ftX[i] = footLevel + heelStrike + toeOff - 0.08 * relaxed;
+    }
+
+    // ----- relaxed arm swing -----
     for (let i = 0; i < 2; i++) {
-      const th = w + (i ? 0 : Math.PI); // each arm swings against the same-side leg
-      const g = Math.sin(th) * 0.5 * a;
-      this.arm[i].rotation.set(-g, 0, (i ? 1 : -1) * 0.06);
-      this.elbow[i].rotation.set(-(0.18 + 0.35 * a * Math.max(0, Math.sin(th + 0.4))), 0, 0);
+      const ta = w + (i ? 0 : Math.PI); // opposite to same-side leg
+      const g = Math.sin(ta) * 0.42 * a;
+      armX[i] = -g;
+      armZ[i] = (i ? 1 : -1) * (0.055 + 0.02 * idle);
+      elX[i] = -(0.16 + 0.34 * a * Math.max(0, Math.sin(ta + 0.35)) + 0.08 * idle);
     }
 
-    // ----- head -----
-    const glance = Math.sin(tt * 0.55) * 0.45 * (a > 0.2 ? 0.3 : 1) * Math.max(0, Math.sin(tt * 0.23));
-    this.head.rotation.set(Math.sin(w * 2) * 0.015 * a, glance, 0);
+    // Holding a commuter coffee cup in left hand: keep forearm raised and cup level
+    const holdingPhone = this.state === 'pause' && this.pauseKind === 'phone';
+    if (this.coffee) {
+      this.coffee.visible = !holdingPhone && this.state !== 'startle';
+      if (this.coffee.visible) {
+        armX[0] = -0.14 - Math.sin(w) * 0.05 * a;
+        armZ[0] = -0.05;
+        elX[0] = -1.28 + Math.sin(w * 2) * 0.03 * a;
+      }
+    }
+
     this.phone.visible = false;
 
-    // ----- states -----
+    // ----- state overrides -----
     switch (this.state) {
       case 'pause':
         if (this.pauseKind === 'phone') {
-          this.head.rotation.set(0.5, Math.sin(tt * 0.4) * 0.1, 0);
-          this.arm[0].rotation.set(-0.7, 0, 0);
-          this.elbow[0].rotation.set(-1.25, 0, 0);
-          this.arm[1].rotation.set(-0.7, 0, 0);
-          this.elbow[1].rotation.set(-1.25, 0, 0);
+          headX = 0.48;
+          headY = Math.sin(tt * 0.4) * 0.08;
+          torsoX = 0.09;
+          armX[1] = -0.58;
+          armZ[1] = -0.12;
+          elX[1] = -1.28;
+          // Left hand lightly gesturing / cradling
+          armX[0] = -0.45;
+          armZ[0] = 0.14;
+          elX[0] = -1.18 + Math.sin(tt * 2.2) * 0.05;
           this.phone.visible = true;
-          this.torso.rotation.x = 0.1;
         } else if (this.pauseKind === 'look') {
-          this.head.rotation.set(0.04, Math.sin(tt * 0.7) * 0.5, 0);
+          headX = 0.03;
+          headY = Math.sin(tt * 0.7) * 0.52;
         } else {
-          this.pelvis.rotation.z = Math.sin(tt * 0.5) * 0.04; // shifts weight foot to foot
+          pelvZ = Math.sin(tt * 0.55) * 0.045;
         }
         break;
       case 'notice':
-        this.head.rotation.set(0.45, 0, 0); // looks down
-        this.torso.rotation.x = -0.12;
-        this.arm[0].rotation.set(-0.2, 0, -0.25);
-        this.arm[1].rotation.set(-0.2, 0, 0.25);
+        headX = 0.46;
+        headY = 0;
+        torsoX = -0.1;
+        armX[0] = -0.22;
+        armZ[0] = -0.26;
+        elX[0] = -0.42;
+        armX[1] = -0.22;
+        armZ[1] = 0.26;
+        elX[1] = -0.42;
         break;
       case 'startle': {
         const k = 1 - this.timer / 0.9;
-        this.head.rotation.set(0.3, 0, 0);
-        this.torso.rotation.x = -0.28 * Math.sin(Math.min(1, k * 2) * Math.PI);
-        this.arm[0].rotation.set(-1.1, 0, -0.9);
-        this.arm[1].rotation.set(-1.1, 0, 0.9);
-        this.elbow[0].rotation.set(-0.8, 0, 0);
-        this.elbow[1].rotation.set(-0.8, 0, 0);
-        this.thigh[0].rotation.x = -0.5;
-        this.knee[0].rotation.x = 0.9;
+        headX = 0.34;
+        headY = 0;
+        torsoX = -0.26 * Math.sin(Math.min(1, k * 2) * Math.PI);
+        armX[0] = -1.05;
+        armZ[0] = -0.78;
+        elX[0] = -0.85;
+        armX[1] = -1.05;
+        armZ[1] = 0.78;
+        elX[1] = -0.85;
+        thX[0] = -0.48;
+        knX[0] = 0.85;
+        thX[1] = -0.22;
+        knX[1] = 0.45;
         break;
       }
       case 'windup': {
         const k = 1 - this.timer / 0.7;
-        this.thigh[1].rotation.set(-1.05 - 0.15 * k, 0, 0); // knee up
-        this.knee[1].rotation.set(1.0, 0, 0);
-        this.foot[1].rotation.set(0.3, 0, 0);
-        this.torso.rotation.x = -0.18;
-        this.head.rotation.set(0.5, 0, 0);
-        this.arm[0].rotation.set(0, 0, -0.7);
-        this.arm[1].rotation.set(0, 0, 0.7);
+        // Standing left leg bends slightly for balance while right leg raises high
+        thX[0] = -0.14;
+        knX[0] = 0.24;
+        ftX[0] = -0.1;
+        thX[1] = -1.02 - 0.16 * k;
+        knX[1] = 1.05;
+        ftX[1] = 0.22;
+        rootY = -0.03;
+        pelvZ = -0.08;
+        torsoX = -0.16;
+        torsoY = 0.14;
+        headX = 0.52;
+        headY = 0;
+        armX[0] = -0.12;
+        armZ[0] = -0.62;
+        elX[0] = -0.4;
+        armX[1] = -0.12;
+        armZ[1] = 0.62;
+        elX[1] = -0.4;
         break;
       }
       case 'recover': {
         const k = 1 - this.timer / 1.0;
         const slam = k < 0.25 ? 1 : Math.max(0, 1 - (k - 0.25) * 2.2);
-        this.thigh[1].rotation.set(-0.25 * slam, 0, 0);
-        this.knee[1].rotation.set(0.1, 0, 0);
-        this.torso.rotation.x = 0.22 * slam;
-        this.head.rotation.set(0.35 * slam, 0, 0);
+        thX[1] = -0.26 * slam;
+        knX[1] = 0.18 * slam;
+        ftX[1] = 0.08 * slam;
+        torsoX = 0.24 * slam;
+        headX = 0.38 * slam;
+        headY = 0;
+        armX[0] = 0.2 * slam;
+        armZ[0] = -0.28 * slam;
+        armX[1] = 0.2 * slam;
+        armZ[1] = 0.28 * slam;
         break;
       }
+    }
+
+    // ----- apply with smooth damping -----
+    const rate = this.state === 'windup' || this.state === 'recover' || this.state === 'startle' ? 22 : blend;
+    this.root.position.y = damp(this.root.position.y, rootY, rate, dt);
+    this.pelvis.rotation.set(
+      damp(this.pelvis.rotation.x, pelvX, rate, dt),
+      damp(this.pelvis.rotation.y, pelvY, rate, dt),
+      damp(this.pelvis.rotation.z, pelvZ, rate, dt),
+    );
+    this.torso.rotation.set(
+      damp(this.torso.rotation.x, torsoX, rate, dt),
+      damp(this.torso.rotation.y, torsoY, rate, dt),
+      damp(this.torso.rotation.z, torsoZ, rate, dt),
+    );
+    this.torso.scale.y = 1 + Math.sin(tt * 1.8) * 0.005;
+    this.head.rotation.set(
+      damp(this.head.rotation.x, headX, rate, dt),
+      damp(this.head.rotation.y, headY, rate, dt),
+      damp(this.head.rotation.z, headZ, rate, dt),
+    );
+
+    for (let i = 0; i < 2; i++) {
+      this.thigh[i].rotation.set(
+        damp(this.thigh[i].rotation.x, thX[i], rate, dt),
+        0,
+        damp(this.thigh[i].rotation.z, thZ[i], rate, dt),
+      );
+      this.knee[i].rotation.set(damp(this.knee[i].rotation.x, knX[i], rate, dt), 0, 0);
+      this.foot[i].rotation.set(damp(this.foot[i].rotation.x, ftX[i], rate, dt), 0, 0);
+      this.arm[i].rotation.set(
+        damp(this.arm[i].rotation.x, armX[i], rate, dt),
+        0,
+        damp(this.arm[i].rotation.z, armZ[i], rate, dt),
+      );
+      this.elbow[i].rotation.set(damp(this.elbow[i].rotation.x, elX[i], rate, dt), 0, 0);
+    }
+
+    // Subtle coat/skirt stride sway so hems move organically with the legs
+    if (this.skirt) {
+      const swayX = -Math.abs(Math.sin(w)) * 0.07 * a;
+      const swayZ = Math.sin(w) * 0.04 * a;
+      this.skirt.rotation.x = damp(this.skirt.rotation.x, swayX, 12, dt);
+      this.skirt.rotation.z = damp(this.skirt.rotation.z, swayZ, 12, dt);
     }
   }
 }

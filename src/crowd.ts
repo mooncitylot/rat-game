@@ -2,11 +2,21 @@ import * as THREE from 'three';
 import type { Rat } from './rat';
 import { pedestrianGo } from './signals';
 import { CURB, LANE, SIDEWALK_Y, SKIN, HAIR, JACKET, PANTS, type Edge, type Net, type Node } from './human';
+import {
+  SHOES,
+  crowdArmGeo,
+  crowdHairGeo,
+  crowdHeadGeo,
+  crowdHipsGeo,
+  crowdLegGeo,
+  crowdShoeGeo,
+  crowdTorsoGeo,
+} from './pedmodel';
 
 /**
- * Background pedestrians. Thousands of them, drawn with a handful of InstancedMeshes (torso, head, hair, legs,
- * arms) and simulated with just enough logic to follow the sidewalk graph and obey the walk signals.
- * The full-detail `Human` rigs stay for the people close enough to stomp the rat; these fill the street behind them.
+ * Background pedestrians. Thousands of them, drawn with a handful of InstancedMeshes (torso, hips, head, hair,
+ * legs, shoes, arms) using lightweight sculpted proportions matching the close-up `Human` rigs, and simulated
+ * with just enough logic to follow the sidewalk graph and obey the walk signals.
  */
 
 const SCALE = 1.2;
@@ -33,6 +43,7 @@ interface Walker {
   skin: THREE.Color;
   hair: THREE.Color;
   legC: THREE.Color;
+  shoeC: THREE.Color;
   hipX: number;
   shX: number;
   wait: number;
@@ -49,18 +60,22 @@ export class Crowd {
   readonly group = new THREE.Group();
   private walkers: Walker[] = [];
   private torso: THREE.InstancedMesh;
+  private hips: THREE.InstancedMesh;
   private head: THREE.InstancedMesh;
   private hair: THREE.InstancedMesh;
   private legs: THREE.InstancedMesh;
+  private shoes: THREE.InstancedMesh;
   private arms: THREE.InstancedMesh;
 
   constructor(gradient: THREE.DataTexture, private net: Net, starts: Node[], count: number, private radius: number) {
     const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: gradient });
-    const body = new THREE.CapsuleGeometry(0.15, 0.3, 2, 7).scale(1.2, 1, 0.78).translate(0, 1.26, 0);
-    const skull = new THREE.SphereGeometry(0.12, 8, 6).scale(0.92, 1.1, 1.0).translate(0, 1.71, 0);
-    const hairG = new THREE.SphereGeometry(0.128, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58).scale(0.95, 1.1, 1.04).translate(0, 1.72, -0.008);
-    const leg = new THREE.CapsuleGeometry(0.07, 0.78, 2, 6).translate(0, -0.46, 0);
-    const arm = new THREE.CapsuleGeometry(0.047, 0.46, 2, 6).translate(0, -0.3, 0);
+    const body = crowdTorsoGeo(false);
+    const hipG = crowdHipsGeo();
+    const skull = crowdHeadGeo();
+    const hairG = crowdHairGeo();
+    const leg = crowdLegGeo();
+    const shoe = crowdShoeGeo();
+    const arm = crowdArmGeo();
 
     const make = (g: THREE.BufferGeometry, n: number, shadow: boolean) => {
       const m = new THREE.InstancedMesh(g, mat, n);
@@ -74,13 +89,17 @@ export class Crowd {
       return m;
     };
     this.torso = make(body, MAX_VISIBLE, true);
+    this.hips = make(hipG, MAX_VISIBLE, false);
     this.head = make(skull, MAX_VISIBLE, false);
     this.hair = make(hairG, MAX_VISIBLE, false);
     this.legs = make(leg, MAX_VISIBLE * 2, true);
+    this.shoes = make(shoe, MAX_VISIBLE * 2, true);
     this.arms = make(arm, MAX_VISIBLE * 2, false);
-    // torso, head and hair all hang off the figure's own transform: share one matrix buffer
+    // torso, hips, head and hair share one matrix buffer; legs and shoes share one matrix buffer
+    this.hips.instanceMatrix = this.torso.instanceMatrix;
     this.head.instanceMatrix = this.torso.instanceMatrix;
     this.hair.instanceMatrix = this.torso.instanceMatrix;
+    this.shoes.instanceMatrix = this.legs.instanceMatrix;
 
     const r = rng(0x9e3779b1);
     const pick = <T,>(a: T[]): T => a[Math.floor(r() * a.length)];
@@ -88,29 +107,32 @@ export class Crowd {
       const start = starts[Math.floor(r() * starts.length)];
       const dir: 1 | -1 = r() < 0.5 ? 1 : -1;
       const edge = net.first(start, dir);
-      const kind = pick(['coat', 'coat', 'jacket', 'jacket', 'jacket', 'tee', 'dress', 'shorts']);
+      const kind = pick(['coat', 'coat', 'jacket', 'jacket', 'puffer', 'hoodie', 'tee']);
       const skin = new THREE.Color(pick(SKIN));
       const cloth = new THREE.Color(pick(JACKET));
-      const bald = r() < 0.12;
+      const bald = r() < 0.1;
+      const hasHat = !bald && r() < 0.24;
+      const height = 0.92 + r() * 0.18;
       const w: Walker = {
         edge,
         s: r() * edge.len,
         dir: { dir },
-        pace: 1.45 + r() * 0.8,
+        pace: 1.45 + r() * 0.78,
         x: 0, z: 0, y: SIDEWALK_Y, px: 0, pz: 0,
         yaw: Math.atan2(edge.hx, edge.hz),
         phase: r() * 6.28,
-        stride: 0.8 * (0.92 + r() * 0.2),
+        stride: 0.8 * height,
         speed: 0,
-        scale: SCALE * (0.92 + r() * 0.2),
+        scale: SCALE * height,
         active: false,
         cloth,
-        armC: kind === 'tee' || kind === 'dress' ? skin : cloth,
+        armC: kind === 'tee' ? skin : cloth,
         skin,
-        hair: bald ? skin : new THREE.Color(pick(HAIR)),
-        legC: kind === 'shorts' || kind === 'dress' ? skin : new THREE.Color(kind === 'coat' ? cloth.getHex() : pick(PANTS)),
-        hipX: 0.095,
-        shX: 0.235 * (0.9 + r() * 0.3),
+        hair: bald ? skin : new THREE.Color(hasHat ? pick(JACKET) : pick(HAIR)),
+        legC: new THREE.Color(pick(PANTS)),
+        shoeC: new THREE.Color(pick(SHOES)),
+        hipX: 0.092,
+        shX: 0.194 * (0.95 + r() * 0.1),
         wait: 0,
       };
       this.edgePoint(w, w.s);
@@ -177,7 +199,7 @@ export class Crowd {
   update(dt: number, t: number, rat: Rat): void {
     const R2 = this.radius * this.radius, R2h = R2 * 1.32;
     let n = 0;
-    const { torso, head, hair, legs, arms } = this;
+    const { torso, hips, head, hair, legs, shoes, arms } = this;
     for (const w of this.walkers) {
       const dx = w.x - rat.pos.x, dz = w.z - rat.pos.z;
       const d2 = dx * dx + dz * dz;
@@ -187,43 +209,47 @@ export class Crowd {
       this.sim(w, dt, t, rat, d2);
       if (n >= MAX_VISIBLE) continue;
 
-      // figure transform
+      const a = THREE.MathUtils.clamp(w.speed / 1.85, 0, 1.25);
+      const bob = Math.cos(w.phase * 2) * 0.02 * a * w.scale;
+
+      // figure transform (grounded at w.y + subtle natural stride bob)
       this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, w.yaw);
-      this.pos.set(w.x, w.y, w.z);
+      this.pos.set(w.x, w.y + bob, w.z);
       this.sc.setScalar(w.scale);
       this.B.compose(this.pos, this.q, this.sc);
       torso.setMatrixAt(n, this.B);
       torso.setColorAt(n, w.cloth);
+      hips.setColorAt(n, w.legC);
       head.setColorAt(n, w.skin);
       hair.setColorAt(n, w.hair);
 
-      // limbs swing about the hips and shoulders
-      const a = THREE.MathUtils.clamp(w.speed / 1.9, 0, 1.3);
+      // limbs swing naturally about the hips (y = 0.94) and shoulders (y = 1.39)
       for (let i = 0; i < 2; i++) {
         const side = i ? 1 : -1;
         const th = w.phase + (i ? Math.PI : 0);
-        this.qx.setFromAxisAngle(this.ax, -Math.sin(th) * 0.55 * a);
-        this.L.compose(this.pos.set(side * w.hipX, 0.92, 0), this.qx, this.one);
+        this.qx.setFromAxisAngle(this.ax, -Math.sin(th) * 0.48 * a);
+        this.L.compose(this.pos.set(side * w.hipX, 0.94, 0), this.qx, this.one);
         this.M.multiplyMatrices(this.B, this.L);
         legs.setMatrixAt(n * 2 + i, this.M);
         legs.setColorAt(n * 2 + i, w.legC);
+        shoes.setColorAt(n * 2 + i, w.shoeC);
 
         const ta = w.phase + (i ? 0 : Math.PI);
-        this.qx.setFromAxisAngle(this.ax, -Math.sin(ta) * 0.5 * a);
-        this.L.compose(this.pos.set(side * w.shX, 1.48, 0), this.qx, this.one);
+        this.qx.setFromAxisAngle(this.ax, -Math.sin(ta) * 0.42 * a);
+        this.L.compose(this.pos.set(side * w.shX, 1.39, -0.004), this.qx, this.one);
         this.M.multiplyMatrices(this.B, this.L);
         arms.setMatrixAt(n * 2 + i, this.M);
         arms.setColorAt(n * 2 + i, w.armC);
       }
       n++;
     }
-    torso.count = head.count = hair.count = n;
-    legs.count = arms.count = n * 2;
-    for (const m of [torso, head, hair, legs, arms]) {
+    torso.count = hips.count = head.count = hair.count = n;
+    legs.count = shoes.count = arms.count = n * 2;
+    for (const m of [torso, hips, head, hair, legs, shoes, arms]) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
-    // (head and hair share the torso's matrix buffer, so they only need their own colours)
+    // (hips, head & hair share torso's matrix buffer; shoes share legs' matrix buffer)
     this.visible = n;
   }
 
