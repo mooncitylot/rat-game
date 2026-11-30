@@ -13,7 +13,7 @@ import { MapView } from './mapview';
 import { Judges, type Verdict } from './pageant';
 import { Crowd } from './crowd';
 import { chunkInstances, cullChunks, instancify, splitMeshes, type ChunkedInstances } from './chunk';
-import { initTouch, touch } from './touch';
+import { initTouch, setTouchToggles, touch } from './touch';
 import { buildWorld, makeToonGradient, TOTAL_CHEESE, type World } from './world';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -320,6 +320,21 @@ function toggleMap(v = !mapView?.open): void {
 
 if (new URLSearchParams(location.search).has('openmap')) mapView?.setOpen(true); // debug
 
+const toggleCloak = () => {
+  if (mapView?.open) return;
+  if (rat.toggleCloak()) {
+    sfx.cloak(rat.cloaked);
+    setTouchToggles(rat.cloaked, ink.thermal);
+  }
+};
+const toggleVision = () => {
+  if (mapView?.open) return;
+  ink.thermal = !ink.thermal;
+  sfx.vision(ink.thermal);
+  $('vision').classList.toggle('on', ink.thermal);
+  setTouchToggles(rat.cloaked, ink.thermal);
+};
+
 // ---- input ----
 const debugLift = Number(new URLSearchParams(location.search).get('lift') ?? 0); // debug: aim the camera up to inspect the sky
 let camPitch = Number(new URLSearchParams(location.search).get('pitch') ?? 0.38);
@@ -330,14 +345,8 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') toggleMap();
   if (e.code === 'Escape' && mapView?.open) mapView.setOpen(false);
   if (e.code === 'KeyN') atmo.skipHours(1);
-  if (e.code === 'KeyC' && !mapView?.open) {
-    if (rat.toggleCloak()) sfx.cloak(rat.cloaked);
-  }
-  if (e.code === 'KeyV' && !mapView?.open) {
-    ink.thermal = !ink.thermal;
-    sfx.vision(ink.thermal);
-    $('vision').classList.toggle('on', ink.thermal);
-  }
+  if (e.code === 'KeyC') toggleCloak();
+  if (e.code === 'KeyV') toggleVision();
   if (e.code === 'Backquote' || e.code === 'F3') {
     e.preventDefault();
     statsOn = !statsOn;
@@ -371,7 +380,7 @@ function pollGamepad(): void {
     sfx.init();
   }
 }
-initTouch(() => toggleMap());
+initTouch(() => toggleMap(), toggleCloak, toggleVision);
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 addEventListener('mousemove', (e) => {
@@ -660,7 +669,10 @@ function frame(now: number) {
   // (only touch the DOM when a value actually changes: style writes every frame cost layout time)
   const fuel = `${Math.round((rat.fuel / MAX_FUEL) * 100)}%`;
   if (fuel !== lastFuel) $('fuelbar').style.width = lastFuel = fuel;
-  if (wasCloaked && !rat.cloaked && rat.cloakCooldown > 0) sfx.cloak(false);
+  if (wasCloaked && !rat.cloaked && rat.cloakCooldown > 0) {
+    sfx.cloak(false);
+    setTouchToggles(false, ink.thermal);
+  }
   wasCloaked = rat.cloaked;
   const cloakPct = `${Math.round((rat.cloak / MAX_CLOAK) * 100)}%`;
   if (cloakPct !== lastCloak) $('cloakbar').style.width = lastCloak = cloakPct;

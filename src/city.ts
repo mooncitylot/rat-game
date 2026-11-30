@@ -1636,7 +1636,7 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     railGroundAt: railGround,
     stations: data.stations ?? [],
     streetAt: (x, z) => namedStreets.at(x, z),
-    catRoutes: catRoutes.sort(() => rand() - 0.5).slice(0, 4),
+    catRoutes: catRoutes.sort(() => rand() - 0.5),
     beacon,
     signals,
     powerLines: flock,
