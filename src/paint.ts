@@ -18,37 +18,231 @@ export const SHOP_NAMES = [
   'NOODLE BAR', 'PIZZA', 'CHEESE & CO', 'LAUNDROMAT', 'BAKERY', 'VINYL', 'DELI', 'PHARMACY', 'HARDWARE', 'DUMPLINGS',
   'BOOKS', 'PHO 99', 'CAFE', 'TAILOR', 'FLOWERS', 'ARCADE', 'BUTCHER', 'SUSHI', 'TACOS', 'FISH & CHIPS',
 ];
-const SIGN_COLORS: [string, string][] = [
-  ['#e8452e', '#fff3d6'], ['#1f6f8b', '#ffe9a8'], ['#f2c230', '#1b1a2e'], ['#2c3a6b', '#ffd7e0'],
-  ['#3f8a5a', '#fff3d6'], ['#fff3d6', '#c8321f'], ['#8a3a6a', '#ffe9a8'], ['#14121c', '#ffd23a'],
-];
+const SIGN_STYLES = [
+  // [bg, fg, accent, kind]
+  ['#8c2320', '#fff4dc', '#e8b948', 'vintage'],
+  ['#183a32', '#f7ebd2', '#d9ad54', 'deco'],
+  ['#141622', '#ff5e4d', '#ffd466', 'neon'],
+  ['#161b29', '#5ce6d8', '#ff6e9c', 'neon'],
+  ['#f4ead5', '#1d2230', '#c9382b', 'diner'],
+  ['#233754', '#f7f0de', '#e8a838', 'deco'],
+  ['#2b2628', '#f5efe2', '#d66842', 'modern'],
+  ['#e6b83a', '#181822', '#b82e24', 'diner'],
+  ['#2e5446', '#f7f1e3', '#e09a43', 'vintage'],
+  ['#1d1c24', '#ffd859', '#ff6b4a', 'neon'],
+  ['#f2ece0', '#243b2f', '#b84a32', 'modern'],
+  ['#5e2438', '#fae8c8', '#e3b34c', 'deco'],
+] as const;
+
+const TAGLINES = ['CHICAGO, IL', 'EST. 1978', 'OPEN DAILY', 'LOCAL FAVORITE', 'SINCE 1986', 'QUALITY GOODS', 'FAMILY OWNED', 'FRESH DAILY'];
+
+function drawFittedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxW: number,
+  maxSize: number,
+  fontSpec: (size: number) => string,
+): number {
+  let size = maxSize;
+  ctx.font = fontSpec(size);
+  while (ctx.measureText(text).width > maxW && size > 28) {
+    size -= 4;
+    ctx.font = fontSpec(size);
+  }
+  return size;
+}
 
 export function makeSign(text: string, pair: number): THREE.Texture {
-  const [bg, fg] = SIGN_COLORS[pair % SIGN_COLORS.length];
-  return canvasTex(512, 128, (ctx) => {
+  const [bg, fg, accent, kind] = SIGN_STYLES[pair % SIGN_STYLES.length];
+  const r = rnd(pair * 997 + text.length * 31 + (text.charCodeAt(0) || 65));
+  const tag = TAGLINES[Math.floor(r() * TAGLINES.length)];
+
+  return canvasTex(1024, 256, (ctx) => {
+    const W = 1024, H = 256;
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 512, 128);
-    ctx.strokeStyle = fg;
-    ctx.lineWidth = 6;
-    ctx.strokeRect(10, 10, 492, 108);
-    ctx.font = '900 76px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle surface grain / weathering bands so the board isn't flat digital color
+    ctx.save();
+    for (let y = 0; y < H; y += 6) {
+      ctx.fillStyle = y % 12 === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.035)';
+      ctx.fillRect(0, y, W, 3);
+    }
+    ctx.restore();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    let size = 76;
-    while (ctx.measureText(text).width > 440 && size > 30) {
-      size -= 4;
-      ctx.font = `900 ${size}px Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif`;
-    }
-    // a hard ink shadow behind light lettering; dark lettering stays crisp without one
-    const l = parseInt(fg.slice(1, 3), 16) * 0.299 + parseInt(fg.slice(3, 5), 16) * 0.587 + parseInt(fg.slice(5, 7), 16) * 0.114;
-    if (l > 140) {
-      ctx.lineWidth = 8;
+
+    if (kind === 'neon') {
+      // Recessed dark louver backing + glowing neon tube border & lettering
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 6;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.roundRect(22, 22, W - 44, H - 44, 22);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(22, 22, W - 44, H - 44, 22);
+      ctx.stroke();
+
+      drawFittedText(ctx, text, W - 140, 124, (s) => `900 ${s}px "Trebuchet MS", "Arial Black", sans-serif`);
+      ctx.save();
+      ctx.shadowColor = fg;
+      ctx.shadowBlur = 24;
+      ctx.fillStyle = fg;
+      ctx.fillText(text, W / 2, H / 2 + 4);
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#fff9ee';
+      ctx.strokeText(text, W / 2, H / 2 + 4);
+      ctx.restore();
+    } else if (kind === 'deco') {
+      // Double pinstripe gold/cream frame with stepped art-deco corner brackets
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(18, 18, W - 36, H - 36);
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(30, 30, W - 60, H - 60);
+      // Corner ornaments
+      ctx.fillStyle = accent;
+      for (const [cx, cy] of [[30, 30], [W - 30, 30], [30, H - 30], [W - 30, H - 30]]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Side diamonds
+      for (const sx of [72, W - 72]) {
+        ctx.beginPath();
+        ctx.moveTo(sx, H / 2 - 16);
+        ctx.lineTo(sx + 14, H / 2);
+        ctx.lineTo(sx, H / 2 + 16);
+        ctx.lineTo(sx - 14, H / 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      drawFittedText(ctx, text, W - 210, 114, (s) => `700 ${s}px Georgia, "Times New Roman", serif`);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillText(text, W / 2 + 5, H / 2 - 7);
+      ctx.fillStyle = fg;
+      ctx.fillText(text, W / 2, H / 2 - 12);
+
+      // Small tracked tagline
+      ctx.font = '700 22px "Trebuchet MS", sans-serif';
+      ctx.fillStyle = accent;
+      ctx.fillText(`—  ${tag}  —`, W / 2, H - 52);
+    } else if (kind === 'diner') {
+      // Bold retro enamel: top & bottom accent stripes + heavy outlined lettering
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, 0, W, 24);
+      ctx.fillRect(0, H - 24, W, 24);
       ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      ctx.strokeRect(16, 32, W - 32, H - 64);
+
+      drawFittedText(ctx, text, W - 140, 128, (s) => `900 ${s}px Impact, "Arial Black", sans-serif`);
       ctx.lineJoin = 'round';
-      ctx.strokeText(text, 258, 70);
+      ctx.fillStyle = accent;
+      ctx.fillText(text, W / 2 + 7, H / 2 + 9);
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = INK;
+      ctx.strokeText(text, W / 2, H / 2 + 2);
+      ctx.fillStyle = fg;
+      ctx.fillText(text, W / 2, H / 2 + 2);
+    } else if (kind === 'modern') {
+      // Clean neighborhood cafe/boutique: inset rule, circular emblem on left, crisp sans
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(20, 20, W - 40, H - 40);
+
+      // Small emblem badge on the left
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(98, H / 2, 46, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.font = '900 50px Georgia, serif';
+      ctx.fillText(text[0] || 'S', 98, H / 2 + 3);
+
+      ctx.textAlign = 'left';
+      drawFittedText(ctx, text, W - 220, 108, (s) => `800 ${s}px "Trebuchet MS", "Gill Sans", sans-serif`);
+      ctx.fillStyle = fg;
+      ctx.fillText(text, 174, H / 2 - 14);
+      ctx.fillStyle = accent;
+      ctx.fillRect(174, H / 2 + 44, 120, 5);
+      ctx.font = '700 22px "Trebuchet MS", sans-serif';
+      ctx.fillStyle = fg;
+      ctx.fillText(tag, 312, H / 2 + 48);
+    } else {
+      // 'vintage': painted wood/metal signboard with rivets & bevel shadow
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(16, 16, W - 32, H - 32);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(26, 26, W - 52, H - 52);
+
+      // Corner rivets
+      ctx.fillStyle = accent;
+      for (const [rx, ry] of [[42, 42], [W - 42, 42], [42, H - 42], [W - 42, H - 42]]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      drawFittedText(ctx, text, W - 160, 122, (s) => `900 ${s}px Impact, "Arial Narrow Bold", sans-serif`);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = INK;
+      ctx.strokeText(text, W / 2 + 4, H / 2 - 4);
+      ctx.fillStyle = fg;
+      ctx.fillText(text, W / 2, H / 2 - 10);
+
+      ctx.font = '700 22px Georgia, serif';
+      ctx.fillStyle = accent;
+      ctx.fillText(`★  ${tag}  ★`, W / 2, H - 48);
+    }
+  });
+}
+
+/** Vertical hanging/projecting blade sign texture (for sidewalk-facing iron brackets). */
+export function makeBladeSign(text: string, pair: number): THREE.Texture {
+  const [bg, fg, accent, kind] = SIGN_STYLES[pair % SIGN_STYLES.length];
+  const label = text.split(' ')[0].slice(0, 10);
+  return canvasTex(256, 384, (ctx) => {
+    const W = 256, H = 384;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(14, 14, W - 28, H - 28);
+
+    // Top icon disc
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(W / 2, 84, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = kind === 'neon' ? '#141622' : bg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 44px Georgia, serif';
+    ctx.fillText(label[0] || 'S', W / 2, 87);
+
+    // Vertical stacked word or short horizontal badge
+    ctx.save();
+    ctx.translate(W / 2, 245);
+    ctx.rotate(-Math.PI / 2);
+    drawFittedText(ctx, label, 210, 58, (s) => `900 ${s}px "Trebuchet MS", "Arial Black", sans-serif`);
+    if (kind === 'neon') {
+      ctx.shadowColor = fg;
+      ctx.shadowBlur = 16;
     }
     ctx.fillStyle = fg;
-    ctx.fillText(text, 256, 66);
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
   });
 }
 

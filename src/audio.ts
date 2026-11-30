@@ -20,19 +20,6 @@ export class Sfx {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.noise = buf;
 
-    // city bed: the same noise, low-passed into a distant traffic rumble
-    const city = ctx.createBufferSource();
-    city.buffer = buf;
-    city.loop = true;
-    city.playbackRate.value = 0.5;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 220;
-    this.cityGain = ctx.createGain();
-    this.cityGain.gain.value = 0.05;
-    city.connect(lp).connect(this.cityGain).connect(this.master);
-    city.start();
-
     // wind while flying: high-passed noise that swells with the tail rotor
     const wind = ctx.createBufferSource();
     wind.buffer = buf;
@@ -68,14 +55,8 @@ export class Sfx {
   }
 
   private noise: AudioBuffer | null = null;
-  private cityGain: GainNode | null = null;
   private windGain: GainNode | null = null;
   private trainGain: GainNode | null = null;
-
-  /** 0 = sleepy small hours, 1 = rush hour */
-  setCity(busy: number): void {
-    if (this.cityGain && this.ctx) this.cityGain.gain.setTargetAtTime(0.02 + busy * 0.06, this.ctx.currentTime, 1);
-  }
 
   /** 0..1: how near an L train is */
   setTrain(level: number): void {
@@ -150,4 +131,9 @@ export class Sfx {
   hurt(): void { this.tone('sawtooth', 220, 50, 0.35, 0.3); this.tone('square', 1800, 600, 0.12, 0.12); }
   hiss(): void { this.tone('sawtooth', 700, 300, 0.25, 0.1); }
   stomp(): void { this.tone('sine', 120, 30, 0.3, 0.5); }
+  /** sharp handgun crack + low punch */
+  gunshot(): void {
+    this.burst(1800, 0.7, 0.14, 0.32, 0, 320);
+    this.tone('sawtooth', 180, 45, 0.09, 0.25);
+  }
 }

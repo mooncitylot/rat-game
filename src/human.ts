@@ -59,7 +59,7 @@ import {
 export { SKIN, HAIR, JACKET, PANTS };
 
 const SCALE = 1.2; // a ~1.8 m figure becomes ~2.2 m next to 2.6 m doors
-const REACH = 2.0; // how close the rat must be to get noticed
+const REACH = 5.0; // how close the rat must be before a pedestrian draws and shoots
 export const SIDEWALK_Y = 0.22;
 export const CURB = 1.6; // ring corner -> curb (half the sidewalk)
 export const LANE = 0.55; // everyone keeps to the right
@@ -177,6 +177,11 @@ const mats = new Map<string, THREE.MeshToonMaterial>();
 const basicMats = new Map<number, THREE.MeshBasicMaterial>();
 const phoneGeo = new THREE.BoxGeometry(0.056, 0.11, 0.011);
 const phoneScreenGeo = new THREE.PlaneGeometry(0.048, 0.096);
+const gunSlideGeo = new THREE.BoxGeometry(0.032, 0.17, 0.042);
+const gunGripGeo = new THREE.BoxGeometry(0.028, 0.044, 0.095);
+const gunBarrelGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.03, 6);
+const muzzleFlashGeo = new THREE.SphereGeometry(0.055, 6, 5);
+const tracerGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 5);
 
 function rng(seed: number) {
   return () => {
@@ -222,13 +227,20 @@ export class Human {
   private cooldown = 0;
   private time = Math.random() * 50;
   private phase = 0;
-  private timid: boolean;
   private target = new THREE.Vector3();
   private lunge = new THREE.Vector2();
   private ring: THREE.Mesh;
 
   // look & props
   private phone: THREE.Group;
+  private gun: THREE.Group;
+  private muzzle: THREE.Object3D;
+  private muzzleFlash: THREE.Mesh;
+  private flashTimer = 0;
+  private tracer: THREE.Mesh;
+  private tracerTimer = 0;
+  private muzzleWorld = new THREE.Vector3();
+  private tracerDir = new THREE.Vector3();
   private coffee: THREE.Group | null = null;
   private skirt: THREE.Mesh | null = null;
   private stepLen: number;
@@ -309,7 +321,6 @@ export class Human {
 
     this.pace = 1.45 + r() * 0.78;
     this.stepLen = 0.8 * build;
-    this.timid = r() < 0.35;
     this.stanceSide = r() < 0.5 ? -1 : 1;
 
     const hairStyle: HairStyle = pick([
@@ -491,6 +502,32 @@ export class Human {
     this.phone.visible = false;
     this.elbow[1].add(this.phone);
 
+    // handgun held in right hand when drawing/firing at the rat (local -Y = forward, +Z = up)
+    this.gun = new THREE.Group();
+    const gunMetal = toon(0x26282e);
+    const gunGripM = toon(0x16161a);
+    part(gunSlideGeo, gunMetal, this.gun, 0, -0.075, 0.028, false);
+    const grip = part(gunGripGeo, gunGripM, this.gun, 0, -0.005, -0.025, false);
+    grip.rotation.x = 0.2;
+    part(gunBarrelGeo, basic(0x111216), this.gun, 0, -0.168, 0.032, false);
+    this.muzzle = new THREE.Object3D();
+    this.muzzle.position.set(0, -0.185, 0.032);
+    this.gun.add(this.muzzle);
+    this.muzzleFlash = new THREE.Mesh(muzzleFlashGeo, new THREE.MeshBasicMaterial({ color: 0xffe47a }));
+    this.muzzleFlash.position.copy(this.muzzle.position);
+    this.muzzleFlash.visible = false;
+    this.gun.add(this.muzzleFlash);
+    this.gun.position.set(-0.008, -0.32, 0.018);
+    this.gun.visible = false;
+    this.elbow[1].add(this.gun);
+
+    this.tracer = new THREE.Mesh(
+      tracerGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffdf6b, transparent: true, opacity: 0.9 }),
+    );
+    this.tracer.visible = false;
+    scene.add(this.tracer);
+
     this.group.scale.setScalar(SCALE * build);
 
     // stomp telegraph (a red ring where the foot will land)
@@ -528,6 +565,11 @@ export class Human {
     }
     if (!on) {
       this.ring.visible = false;
+      this.tracer.visible = false;
+      this.muzzleFlash.visible = false;
+      this.gun.visible = false;
+      this.flashTimer = 0;
+      this.tracerTimer = 0;
       if (this.state === 'windup' || this.state === 'notice' || this.state === 'recover' || this.state === 'startle') this.state = this.resume;
     }
   }
@@ -584,20 +626,31 @@ export class Human {
   // per-frame
   // ------------------------------------------------------------------------------------------------
 
-  /** Returns true on the frame a stomp lands on the rat. */
-  update(dt: number, rat: Rat, t: number): boolean {
-    if (!this.active) return false;
+  /** Returns `{ fired, hit }` on frames the pedestrian shoots or lands a shot on the rat. */
+  update(dt: number, rat: Rat, t: number): { fired: boolean; hit: boolean } {
+    if (!this.active) return { fired: false, hit: false };
     this.time += dt;
     this.cooldown = Math.max(0, this.cooldown - dt);
-    let stomped = false;
+    let fired = false;
+    let hit = false;
+
+    if (this.flashTimer > 0) {
+      this.flashTimer -= dt;
+      if (this.flashTimer <= 0) this.muzzleFlash.visible = false;
+    }
+    if (this.tracerTimer > 0) {
+      this.tracerTimer -= dt;
+      if (this.tracerTimer <= 0) this.tracer.visible = false;
+      else (this.tracer.material as THREE.MeshBasicMaterial).opacity = (this.tracerTimer / 0.16) * 0.9;
+    }
 
     const dx = rat.pos.x - this.pos.x, dz = rat.pos.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
     const busy = this.state === 'notice' || this.state === 'windup' || this.state === 'recover' || this.state === 'startle';
-    if (!busy && this.cooldown <= 0 && dist < REACH && rat.pos.y < 0.7) {
+    if (!busy && this.cooldown <= 0 && dist < REACH && rat.pos.y < 1.5) {
       this.resume = this.state === 'pause' ? 'walk' : this.state;
       this.state = 'notice';
-      this.timer = 0.32;
+      this.timer = 0.28;
     }
 
     this.prevBase.copy(this.base);
@@ -625,30 +678,38 @@ export class Human {
         this.waitingAtCurb = false;
         this.timer -= dt;
         if (this.timer <= 0) {
-          if (this.timid) {
-            this.state = 'startle'; // yelps and hops back; never stomps
-            this.timer = 0.9;
-            this.cooldown = 5;
-          } else {
-            this.state = 'windup';
-            this.timer = 0.7;
-            this.target.set(rat.pos.x, rat.pos.y + 0.04, rat.pos.z); // aimed where you are NOW. Move.
-            this.ring.visible = true;
-            this.ring.position.set(this.target.x, Math.max(this.target.y, 0.05) + 0.03, this.target.z);
-          }
+          this.state = 'windup';
+          this.timer = 0.65;
+          this.target.set(rat.pos.x, rat.pos.y + 0.08, rat.pos.z); // aimed where you are NOW. Move.
+          this.ring.visible = true;
+          this.ring.position.set(this.target.x, Math.max(this.target.y, 0.05) + 0.03, this.target.z);
         }
         break;
       }
       case 'windup': {
         this.timer -= dt;
-        const k = 1 - this.timer / 0.7;
-        this.ring.scale.setScalar(1.3 - 0.3 * k);
-        (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.5 * Math.abs(Math.sin(t * 18));
+        const k = 1 - this.timer / 0.65;
+        this.ring.scale.setScalar(1.3 - 0.35 * k);
+        (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.5 * Math.abs(Math.sin(t * 20));
         if (this.timer <= 0) {
           this.ring.visible = false;
           this.state = 'recover';
-          this.timer = 1.0;
-          if (Math.hypot(rat.pos.x - this.target.x, rat.pos.z - this.target.z) < 0.55 && rat.pos.y < this.target.y + 0.7) stomped = true;
+          this.timer = 0.85;
+          fired = true;
+          this.flashTimer = 0.08;
+          this.muzzleFlash.visible = true;
+          this.muzzle.getWorldPosition(this.muzzleWorld);
+          this.tracerDir.subVectors(this.target, this.muzzleWorld);
+          const len = this.tracerDir.length();
+          if (len > 0.05) {
+            this.tracer.position.copy(this.muzzleWorld).addScaledVector(this.tracerDir, 0.5);
+            this.tracer.scale.set(1, len, 1);
+            this.tracer.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, this.tracerDir.normalize());
+            this.tracer.visible = true;
+            this.tracerTimer = 0.16;
+            (this.tracer.material as THREE.MeshBasicMaterial).opacity = 0.9;
+          }
+          if (Math.hypot(rat.pos.x - this.target.x, rat.pos.z - this.target.z) < 0.55 && rat.pos.y < this.target.y + 0.7) hit = true;
         }
         break;
       }
@@ -657,7 +718,7 @@ export class Human {
         this.timer -= dt;
         if (this.timer <= 0) {
           this.state = this.resume === 'cross' ? 'cross' : 'walk';
-          this.cooldown = Math.max(this.cooldown, 1.6);
+          this.cooldown = Math.max(this.cooldown, 1.4);
           this.lastPause = this.time;
         }
         break;
@@ -679,32 +740,19 @@ export class Human {
       const inward = this.walker.dir === 1 ? 1 : -1; // inside of the loop is to the right when walking clockwise
       wantYaw = Math.atan2(-this.edge.hz * inward, this.edge.hx * inward);
     }
-    this.yaw += Math.atan2(Math.sin(wantYaw - this.yaw), Math.cos(wantYaw - this.yaw)) * Math.min(1, dt * (moving ? 7 : 9));
+    this.yaw += Math.atan2(Math.sin(wantYaw - this.yaw), Math.cos(wantYaw - this.yaw)) * Math.min(1, dt * (moving ? 7 : 12));
 
-    // stomp lunge: step toward where the foot will land, then settle back
-    const lungeGoal = this.state === 'windup' || this.state === 'recover' ? THREE.MathUtils.clamp(Math.hypot(this.target.x - this.base.x, this.target.z - this.base.y) - 0.5, 0, 1.0) : 0;
-    const gx = lungeGoal > 0 ? ((this.target.x - this.base.x) / Math.max(Math.hypot(this.target.x - this.base.x, this.target.z - this.base.y), 1e-3)) * lungeGoal : 0;
-    const gz = lungeGoal > 0 ? ((this.target.z - this.base.y) / Math.max(Math.hypot(this.target.x - this.base.x, this.target.z - this.base.y), 1e-3)) * lungeGoal : 0;
-    this.lunge.x += (gx - this.lunge.x) * Math.min(1, dt * 6);
-    this.lunge.y += (gz - this.lunge.y) * Math.min(1, dt * 6);
+    // settle any offset back to the sidewalk path
+    this.lunge.x += -this.lunge.x * Math.min(1, dt * 6);
+    this.lunge.y += -this.lunge.y * Math.min(1, dt * 6);
 
-    // startle: hop backward away from the rat
-    let hop = 0;
-    if (this.state === 'startle') {
-      const k = 1 - this.timer / 0.9;
-      hop = Math.sin(Math.min(1, k * 2.2) * Math.PI) * 0.22;
-      const l = Math.hypot(dx, dz) || 1;
-      this.lunge.x -= (dx / l) * dt * 1.3 * (k < 0.5 ? 1 : 0);
-      this.lunge.y -= (dz / l) * dt * 1.3 * (k < 0.5 ? 1 : 0);
-    }
-
-    this.pos.set(this.base.x + this.lunge.x, this.groundY() + hop, this.base.y + this.lunge.y);
+    this.pos.set(this.base.x + this.lunge.x, this.groundY(), this.base.y + this.lunge.y);
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
 
     this.phase += dt * Math.PI * (this.speed / this.stepLen);
     this.pose(dt, t);
-    return stomped;
+    return { fired, hit };
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -788,6 +836,7 @@ export class Human {
     }
 
     this.phone.visible = false;
+    this.gun.visible = false;
 
     // ----- state overrides -----
     switch (this.state) {
@@ -812,15 +861,17 @@ export class Human {
         }
         break;
       case 'notice':
-        headX = 0.46;
+        this.gun.visible = true;
+        headX = 0.36;
         headY = 0;
-        torsoX = -0.1;
-        armX[0] = -0.22;
-        armZ[0] = -0.26;
-        elX[0] = -0.42;
-        armX[1] = -0.22;
-        armZ[1] = 0.26;
-        elX[1] = -0.42;
+        torsoX = 0.04;
+        torsoY = -0.15;
+        armX[0] = -0.25;
+        armZ[0] = -0.18;
+        elX[0] = -0.5;
+        armX[1] = -0.55;
+        armZ[1] = 0.08;
+        elX[1] = -0.7;
         break;
       case 'startle': {
         const k = 1 - this.timer / 0.9;
@@ -840,41 +891,39 @@ export class Human {
         break;
       }
       case 'windup': {
-        const k = 1 - this.timer / 0.7;
-        // Standing left leg bends slightly for balance while right leg raises high
+        this.gun.visible = true;
+        // Aim handgun down at the rat in a braced stance
         thX[0] = -0.14;
-        knX[0] = 0.24;
-        ftX[0] = -0.1;
-        thX[1] = -1.02 - 0.16 * k;
-        knX[1] = 1.05;
-        ftX[1] = 0.22;
-        rootY = -0.03;
-        pelvZ = -0.08;
-        torsoX = -0.16;
-        torsoY = 0.14;
-        headX = 0.52;
-        headY = 0;
-        armX[0] = -0.12;
-        armZ[0] = -0.62;
-        elX[0] = -0.4;
-        armX[1] = -0.12;
-        armZ[1] = 0.62;
-        elX[1] = -0.4;
+        knX[0] = 0.22;
+        thX[1] = 0.14;
+        knX[1] = 0.14;
+        rootY = -0.025;
+        torsoX = 0.08;
+        torsoY = -0.22;
+        headX = 0.42;
+        headY = 0.22;
+        armX[0] = -0.78;
+        armZ[0] = 0.32;
+        elX[0] = -0.55;
+        armX[1] = -0.98;
+        armZ[1] = -0.06;
+        elX[1] = -0.14;
         break;
       }
       case 'recover': {
-        const k = 1 - this.timer / 1.0;
-        const slam = k < 0.25 ? 1 : Math.max(0, 1 - (k - 0.25) * 2.2);
-        thX[1] = -0.26 * slam;
-        knX[1] = 0.18 * slam;
-        ftX[1] = 0.08 * slam;
-        torsoX = 0.24 * slam;
-        headX = 0.38 * slam;
-        headY = 0;
-        armX[0] = 0.2 * slam;
-        armZ[0] = -0.28 * slam;
-        armX[1] = 0.2 * slam;
-        armZ[1] = 0.28 * slam;
+        this.gun.visible = true;
+        const k = 1 - this.timer / 0.85;
+        const kick = k < 0.22 ? 1 - k / 0.22 : 0;
+        torsoX = 0.06 - 0.12 * kick;
+        torsoY = -0.22 * (1 - k);
+        headX = 0.38 - 0.14 * kick;
+        headY = 0.22 * (1 - k);
+        armX[0] = -0.78 * (1 - k * 0.5);
+        armZ[0] = 0.32 * (1 - k);
+        elX[0] = -0.55 * (1 - k * 0.5);
+        armX[1] = -0.98 - 0.42 * kick + 0.55 * k;
+        armZ[1] = -0.06 * (1 - k);
+        elX[1] = -0.14 - 0.25 * kick;
         break;
       }
     }

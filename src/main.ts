@@ -396,7 +396,6 @@ const camPos = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
 const camDir = new THREE.Vector3();
 let last = performance.now();
-let lastWeather = 0;
 const two = (n: number) => String(n).padStart(2, '0');
 const camDist = Number(new URLSearchParams(location.search).get('dist') ?? 2.7);
 const BASE_FOV = 60;
@@ -574,7 +573,6 @@ function frame(now: number) {
   fleet.activate(rat.pos.x, rat.pos.z, CAR_RADIUS);
   for (const c of fleet.active) {
     if (c.update(dt, rat)) {
-      sfx.stomp();
       takeHit(c.pos.x, c.pos.z, 'RUN OVER!');
     }
   }
@@ -583,10 +581,9 @@ function frame(now: number) {
   crowd.update(dt, t, rat);
   humans.forEach((h) => {
     h.setActive(near(h.pos, PED_RADIUS, h.active));
-    if (h.update(dt, rat, t)) {
-      sfx.stomp();
-      takeHit(h.pos.x, h.pos.z, 'STOMPED!');
-    }
+    const res = h.update(dt, rat, t);
+    if (res.fired) sfx.gunshot();
+    if (res.hit) takeHit(h.pos.x, h.pos.z, 'SHOT!');
   });
   // the stores' automatic doors open for the rat and for anyone walking by
   if (world.doors) {
@@ -658,10 +655,6 @@ function frame(now: number) {
   if (clock !== lastClock) $('time').textContent = lastClock = clock;
   const wx = env.night > 0.5 ? 'CLEAR NIGHT' : 'CLEAR';
   if (wx !== lastWx) $('wx').textContent = lastWx = wx;
-  if (t - lastWeather > 0.25) {
-    lastWeather = t;
-    sfx.setCity(1 - 0.75 * env.night);
-  }
 
   // ---- follow camera (orbit behind the rat, never inside a wall) ----
   const dist = camDist;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { asset } from './asset';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { makeMural, makeSign, SHOP_NAMES } from './paint';
+import { makeBladeSign, makeMural, makeSign, SHOP_NAMES } from './paint';
 import type { Box } from './physics';
 
 /**
@@ -221,6 +221,60 @@ export class FacadeKit {
     }
   }
 
+  private signInkMat = new THREE.MeshBasicMaterial({ color: 0x14121c });
+
+  /** 3D framed fascia sign with molding bezel, overhead gooseneck lamps, and optional projecting blade sign. */
+  private addShopSign(m: THREE.Matrix4, sw: number, zBase: number, name: string, rand: () => number): void {
+    const T = (x: number, y: number, z: number) => new THREE.Matrix4().makeTranslation(x, y, z);
+    const sh = 0.68;
+    const sd = 0.22;
+    const sy = 3.45;
+    const pair = Math.floor(rand() * 12);
+    const label = name.toUpperCase().slice(0, 22);
+    const signTex = makeSign(label, pair);
+    const ink = this.signInkMat;
+    const faceMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const signMesh = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), [ink, ink, ink, ink, faceMat, ink]);
+    m.clone().multiply(T(0, sy, zBase + sd * 0.5)).decompose(signMesh.position, signMesh.quaternion, signMesh.scale);
+    signMesh.castShadow = true;
+    this.group.add(signMesh);
+
+    // Protruding 3D metal molding frame around the signboard
+    const fm = this.frameMat;
+    const fz = zBase + sd + 0.025;
+    this.trim(fm, sw + 0.14, 0.075, 0.07, m.clone().multiply(T(0, sy + sh / 2 + 0.02, fz)));
+    this.trim(fm, sw + 0.14, 0.075, 0.07, m.clone().multiply(T(0, sy - sh / 2 - 0.02, fz)));
+    this.trim(fm, 0.075, sh + 0.12, 0.07, m.clone().multiply(T(-sw / 2 - 0.02, sy, fz)));
+    this.trim(fm, 0.075, sh + 0.12, 0.07, m.clone().multiply(T(sw / 2 + 0.02, sy, fz)));
+
+    // Overhead gooseneck sign lamps (horizontal arm + angled hood)
+    const lamps = sw >= 4.4 ? [-sw * 0.34, 0, sw * 0.34] : [-sw * 0.26, sw * 0.26];
+    for (const lx of lamps) {
+      this.trim(fm, 0.04, 0.04, 0.42, m.clone().multiply(T(lx, sy + sh / 2 + 0.18, zBase + 0.22)));
+      this.trim(fm, 0.18, 0.09, 0.16, m.clone().multiply(T(lx, sy + sh / 2 + 0.13, zBase + 0.44)));
+    }
+
+    // Projecting perpendicular blade sign on ~45% of wider storefronts
+    if (sw >= 3.6 && rand() < 0.45) {
+      const side = rand() < 0.5 ? -1 : 1;
+      const bx = side * (sw / 2 + 0.14);
+      const by = sy - 0.05;
+      // Iron wall brackets
+      this.trim(fm, 0.05, 0.05, 0.72, m.clone().multiply(T(bx, by + 0.34, zBase + 0.36)));
+      this.trim(fm, 0.05, 0.05, 0.72, m.clone().multiply(T(bx, by - 0.34, zBase + 0.36)));
+      // Double-sided vertical blade board
+      const bladeTex = makeBladeSign(label, pair);
+      const bladeFace = new THREE.MeshBasicMaterial({ map: bladeTex });
+      const bladeMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.82, 0.54),
+        [bladeFace, bladeFace, ink, ink, ink, ink],
+      );
+      m.clone().multiply(T(bx, by, zBase + 0.48)).decompose(bladeMesh.position, bladeMesh.quaternion, bladeMesh.scale);
+      bladeMesh.castShadow = true;
+      this.group.add(bladeMesh);
+    }
+  }
+
   addBuilding(s: BuildingSpec): Box[] {
     const { cx, cz, w, d, h } = s;
     const colliders: Box[] = [];
@@ -329,12 +383,7 @@ export class FacadeKit {
 
         // sign across the whole shop
         const name = SHOP_NAMES[Math.floor(rand() * SHOP_NAMES.length)];
-        const signTex = makeSign(name, Math.floor(rand() * 8));
-        const ink = new THREE.MeshBasicMaterial({ color: 0x14121c });
-        const signMesh = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.12), [ink, ink, ink, ink, new THREE.MeshBasicMaterial({ map: signTex }), ink]);
-        m.clone().multiply(T(0, 3.35, 0.16)).decompose(signMesh.position, signMesh.quaternion, signMesh.scale);
-        signMesh.castShadow = true;
-        this.group.add(signMesh);
+        this.addShopSign(m, 5.2, 0.1, name, rand);
 
         const a = Math.floor(rand() * this.awningMats.length);
         const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.32, 0, 0));
@@ -527,11 +576,7 @@ export class FacadeKit {
           }
           const name = s.shopName[i] ?? SHOP_NAMES[Math.floor(rand() * SHOP_NAMES.length)];
           const sw = Math.min(L - 0.6, sides.length === 2 ? 5.2 : 3.6);
-          const ink = new THREE.MeshBasicMaterial({ color: 0x14121c });
-          const signMesh = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.5, 0.12), [ink, ink, ink, ink, new THREE.MeshBasicMaterial({ map: makeSign(name.toUpperCase().slice(0, 22), Math.floor(rand() * 8)) }), ink]);
-          m.clone().multiply(T(0, 3.35, push + 0.06)).decompose(signMesh.position, signMesh.quaternion, signMesh.scale);
-          signMesh.castShadow = true;
-          this.group.add(signMesh);
+          this.addShopSign(m, sw, push, name, rand);
           const a0 = Math.floor(rand() * this.awningMats.length);
           const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.32, 0, 0));
           for (let k = 0; k < 6; k++) {
