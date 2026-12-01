@@ -8,6 +8,8 @@ import { buildCourthouse } from './courthouse';
 import { buildBridges, type BridgeSpec } from './bridges';
 import { buildStores, forecourtTex, updateDoors, type StoreSpec } from './stores';
 import { FacadeKit, loadStyled } from './facade';
+import { buildBarn, buildEquipmentShed, buildFarmFields, createFarmTextures, makeCappedPostGeometry, makePointedPicketGeometry } from './farms';
+import { Livestock } from './cattle';
 import { buildBackyardFences, type FenceLot } from './fences';
 import { buildRoofs, type RoofSpec } from './roofs';
 import { buildFlock, type Spot } from './pigeons';
@@ -525,7 +527,8 @@ const GRASSY = new Set(['square', 'lawn', 'park', 'garden', 'grass', 'village_gr
 const PARK_COLOR: Record<string, number> = {
   square: 0x78a85c, lawn: 0x78a85c, park: 0x78a85c, garden: 0x78a85c, grass: 0x78a85c, village_green: 0x78a85c, recreation_ground: 0x84ad62, dog_park: 0x8cae5e,
   pitch: 0xc9a46a, track: 0xb07a5a, playground: 0xcf9a5a, stadium: 0x9aa39a, sports_centre: 0x9aa39a, cemetery: 0x7aa068,
-  wood: 0x4f8a4a, forest: 0x4f8a4a, scrub: 0x6a9a4a, beach: 0xe3d3a2, cornfield: 0x8f7a44,
+  wood: 0x4f8a4a, forest: 0x4f8a4a, scrub: 0x6a9a4a, beach: 0xe3d3a2,
+  cornfield: 0x6c543d, wheatfield: 0xb8964c, sunflower: 0x6c543d, pasture: 0x7ea44e, farmyard: 0xb6ac9c,
 };
 
 export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { exag: number }): World {
@@ -548,6 +551,10 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   const sidingTex = sidingTexture();
   const shingleTex = shingleTexture();
   const brickTex = brickTexture();
+  const farmTex = createFarmTextures();
+  const windUniform = { value: 0 };
+  const farmWindRotors: THREE.Object3D[] = [];
+  const farmBoxes: Box[] = [];
   const shadowed = <T extends THREE.Mesh>(m: T, cast = false): T => {
     m.castShadow = cast;
     m.receiveShadow = true;
@@ -654,9 +661,10 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   const grassMat = toon(0xffffff, grass);
   breakTiling(grassMat);
   const roadMat = toon(0xffffff, asphalt);
+  const gravelMat = toon(0xffffff, farmTex.gravel);
   const walkMat = toon(0xffffff, pavement);
   walkMat.side = THREE.DoubleSide; // belt and braces: no see-through edges
-  for (const m of [roadMat, walkMat]) {
+  for (const m of [roadMat, gravelMat, walkMat]) {
     m.polygonOffset = true;
     m.polygonOffsetFactor = -1;
     m.polygonOffsetUnits = -1;
@@ -665,6 +673,7 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   // ---- roads, sidewalks, alleys ----
   const segs = new SegIndex();
   const roadGeos: THREE.BufferGeometry[] = [];
+  const gravelRoadGeos: THREE.BufferGeometry[] = [];
   const walkGeos: THREE.BufferGeometry[] = [];
   const catRoutes: THREE.Vector2[][] = [];
   const footways: { pts: P2[]; crossing: boolean }[] = [];
@@ -682,7 +691,8 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     const alley = r.k === 'alley';
     if (r.n && !r.br && !alley && (DRIVABLE.has(r.k) || WALKABLE.has(r.k))) namedStreets.add(r.p, DRIVABLE.has(r.k) ? r.w / 2 : r.w / 2 + 1, r.n);
     if (DRIVABLE.has(r.k)) {
-      roadGeos.push(ribbon(r.p, r.w, terrain, 0.06, 8));
+      const ruralGravel = r.k === 'service' && r.p.length > 0 && r.p[0][0] < -335;
+      (ruralGravel ? gravelRoadGeos : roadGeos).push(ribbon(r.p, r.w, terrain, 0.06, ruralGravel ? 5 : 8));
       for (let i = 0; i + 1 < r.p.length; i++) segs.add({ ax: r.p[i][0], az: r.p[i][1], bx: r.p[i + 1][0], bz: r.p[i + 1][1], half: r.w / 2, alley });
       paintRoads.push({ pts: r.p, half: r.w / 2, oneway: !!r.o, lined: !alley && r.k !== 'service' && r.w >= 11 });
       if (alley) alleyLines.push({ pts: r.p, half: r.w / 2 });
@@ -748,6 +758,7 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     }
   }
   if (roadGeos.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(roadGeos, false)!, roadMat)));
+  if (gravelRoadGeos.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(gravelRoadGeos, false)!, gravelMat)));
   if (walkGeos.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(walkGeos, false)!, walkMat)));
   // ---- road paint: double yellow down two-way streets, white lines marking the parking lane at each kerb ----
   {
@@ -840,53 +851,42 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     }
   }
 
-  // ---- parks and pitches ----
+  // ---- parks, pitches, and textured farmland parcels ----
+  const plowedSoilMat = toon(0xffffff, farmTex.plowedSoil);
+  const wheatSoilMat = toon(0xffffff, farmTex.wheatSoil);
+  const pastureMat = toon(0xffffff, farmTex.pasture);
   for (const p of data.parks) {
     if (p.p.length < 3 || !PARK_COLOR[p.k]) continue;
     const pts = polyArea(p.p) < 0 ? [...p.p].reverse() : p.p;
-    group.add(shadowed(new THREE.Mesh(flatPoly(pts, terrain, 0.04), GRASSY.has(p.k) ? grassMat : toon(PARK_COLOR[p.k]))));
+    if (p.k === 'cornfield' || p.k === 'sunflower') {
+      group.add(shadowed(new THREE.Mesh(flatPoly(pts, terrain, 0.04, 8.8), plowedSoilMat)));
+    } else if (p.k === 'wheatfield') {
+      group.add(shadowed(new THREE.Mesh(flatPoly(pts, terrain, 0.04, 8), wheatSoilMat)));
+    } else if (p.k === 'pasture') {
+      group.add(shadowed(new THREE.Mesh(flatPoly(pts, terrain, 0.04, 12), pastureMat)));
+    } else if (p.k === 'farmyard') {
+      group.add(shadowed(new THREE.Mesh(flatPoly(pts, terrain, 0.035, 6), gravelMat)));
+    } else {
+      group.add(shadowed(new THREE.Mesh(flatPoly(pts, terrain, 0.04), GRASSY.has(p.k) ? grassMat : toon(PARK_COLOR[p.k]))));
+    }
   }
 
-  // ---- cornfields: instanced rows of tall stalks + golden tassels ----
-  {
-    const stalks: [number, number, number, number, number][] = []; // [x, y, z, h, rot]
-    const CORN_CAP = 14000;
-    for (const p of data.parks) {
-      if (p.k !== 'cornfield' || p.p.length < 3) continue;
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (const [x, z] of p.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
-      for (let x = x0 + 2; x <= x1 - 2 && stalks.length < CORN_CAP; x += 2.8) {
-        for (let z = z0 + 2; z <= z1 - 2 && stalks.length < CORN_CAP; z += 2.6) {
-          const jx = x + (rand() - 0.5) * 0.45, jz = z + (rand() - 0.5) * 0.45;
-          stalks.push([jx, terrain.at(jx, jz), jz, 2.1 + rand() * 0.7, rand() * Math.PI * 2]);
-        }
-      }
-    }
-    if (stalks.length) {
-      const stalkGeo = new THREE.ConeGeometry(0.32, 1, 5);
-      stalkGeo.translate(0, 0.5, 0);
-      const tasselGeo = new THREE.ConeGeometry(0.11, 0.35, 4);
-      tasselGeo.translate(0, 0.17, 0);
-      const stalkMesh = new THREE.InstancedMesh(stalkGeo, toon(0x5d8f34), stalks.length);
-      const tasselMesh = new THREE.InstancedMesh(tasselGeo, toon(0xdcb848), stalks.length);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pos = new THREE.Vector3();
-      const up = new THREE.Vector3(0, 1, 0);
-      for (let i = 0; i < stalks.length; i++) {
-        const [x, y, z, h, rot] = stalks[i];
-        q.setFromAxisAngle(up, rot);
-        pos.set(x, y, z);
-        s.set(1, h, 1);
-        m.compose(pos, q, s);
-        stalkMesh.setMatrixAt(i, m);
-        pos.set(x, y + h - 0.05, z);
-        s.set(1, 1, 1);
-        m.compose(pos, q, s);
-        tasselMesh.setMatrixAt(i, m);
-      }
-      stalkMesh.receiveShadow = true;
-      group.add(stalkMesh, tasselMesh);
-    }
-  }
+  // ---- rural crop fields: swaying corn, golden wheat, sunflowers, fenced pastures & hay bales ----
+  buildFarmFields({
+    parks: data.parks,
+    group,
+    gradient,
+    textures: farmTex,
+    windUniform,
+    terrainAt: (x, z) => terrain.at(x, z),
+    toon,
+    addBox: (b) => farmBoxes.push(b),
+    onRoad: (x, z) => {
+      const nr = segs.nearest(x, z, false);
+      return !!nr && nr.d < 1.8;
+    },
+    rand,
+  });
 
   // ---- buildings ----
   const kit = new FacadeKit(gradient, rand);
@@ -995,36 +995,37 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       shopName.push(name);
     }
 
-    // classic red barn with pitched gable roof & white door trim
+    // classic gambrel-roof red barn with cupola, silo, hay bales, tractor & windmill
     if (b.t === 'barn') {
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (const [x, z] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
-      const bw = x1 - x0, bd = z1 - z0, wallH = 6.2, peakH = 3.6;
-      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-      const redMat = toon(0xa82824);
-      const roofMat = toon(0x3e4047);
-      const trimMat = toon(0xf5f0e2);
-      const body = shadowed(new THREE.Mesh(new THREE.BoxGeometry(bw, wallH, bd), redMat), true);
-      body.position.set(cx, baseY + wallH / 2, cz);
-      group.add(body);
-      // gable roof prism along Z
-      const roofShape = new THREE.Shape();
-      roofShape.moveTo(-bw / 2 - 0.5, 0);
-      roofShape.lineTo(0, peakH);
-      roofShape.lineTo(bw / 2 + 0.5, 0);
-      roofShape.closePath();
-      const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: bd + 0.8, bevelEnabled: false });
-      roofGeo.translate(0, 0, -(bd + 0.8) / 2);
-      const roof = shadowed(new THREE.Mesh(roofGeo, roofMat), true);
-      roof.position.set(cx, baseY + wallH, cz);
-      group.add(roof);
-      // white barn door frame on front & back
-      for (const sz of [-1, 1]) {
-        const door = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.2, 0.14), trimMat);
-        door.position.set(cx, baseY + 2.1, cz + sz * (bd / 2 + 0.04));
-        group.add(door);
-      }
-      polys.push(makePoly(pts, baseY + wallH + peakH));
+      const barnIndex = data.buildings.slice(0, bi).filter((x) => x.t === 'barn').length;
+      const { topY } = buildBarn({
+        pts,
+        baseY,
+        seed: bi * 7919 + 41,
+        index: barnIndex,
+        group,
+        textures: farmTex,
+        terrainAt: (x, z) => terrain.at(x, z),
+        toon,
+        addBox: (bx) => farmBoxes.push(bx),
+        rotors: farmWindRotors,
+      });
+      polys.push(makePoly(pts, topY));
+      buildingFootprints.push(pts);
+      return;
+    }
+
+    // rustic timber & corrugated-metal farm equipment shed
+    if (b.t === 'shed') {
+      const { topY } = buildEquipmentShed({
+        pts,
+        baseY,
+        seed: bi * 6151 + 19,
+        group,
+        textures: farmTex,
+        toon,
+      });
+      polys.push(makePoly(pts, topY));
       buildingFootprints.push(pts);
       return;
     }
@@ -1090,13 +1091,15 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       const doorColor = doorPalette[Math.floor(hr() * doorPalette.length)];
 
       const wallMat = toon(wallColor, sidingTex);
-      const roofMat = toon(roofColor, shingleTex);
+      const roofMat = isFarm && hr() < 0.65
+        ? toon(0x9aa4ae, farmTex.corrugatedMetal)
+        : toon(roofColor, shingleTex);
       const trimMat = toon(0xf7f4eb);
       const glassMat = toon(0x7fa6c2);
       const doorMat = toon(doorColor);
-      const porchMat = toon(0xb8a996);
+      const porchMat = isFarm ? toon(0x9a8268, farmTex.barnWood) : toon(0xb8a996);
       const brickMat = toon(0x9a4b3c, brickTex);
-      const foundMat = toon(0x8e8b84);
+      const foundMat = isFarm ? toon(0xc8c2b6, farmTex.fieldstone) : toon(0x8e8b84);
       const bushMat = toon(0x4a7b40);
       const warmLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b8 });
       const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
@@ -1369,33 +1372,61 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       const yardHalfW = lw / 2 + 1.1;
       const fenceH = isFarm ? 1.35 : 1.75;
       const fenceColors = [0xb68d65, 0x9c7a58, 0xc8b598, 0xebe6dc];
-      const fenceMat = toon(fenceColors[Math.floor(hr() * fenceColors.length)]);
-      const postMat = toon(0x7c6248);
+      const fenceMat = isFarm ? toon(0xf9f7f0) : toon(fenceColors[Math.floor(hr() * fenceColors.length)]);
+      const postMat = isFarm ? toon(0xf2efe6) : toon(0x7c6248);
       const yStart = -ld / 2 + 0.2;
       const yBack = -ld / 2 - yardD;
+      const farmPicketGeo = isFarm ? makePointedPicketGeometry(0.1, 1.15, 0.03) : null;
+      const farmPostGeo = isFarm ? makeCappedPostGeometry(0.16, 1.28) : null;
 
       const addFenceRun = (ax: number, az: number, bx: number, bz: number) => {
         const dx = bx - ax, dz = bz - az;
         const len = Math.hypot(dx, dz);
         if (len < 0.2) return;
         const segs = Math.max(1, Math.round(len / 2.6));
+        const yaw = -Math.atan2(dz, dx);
         for (let k = 0; k < segs; k++) {
           const t0 = k / segs, t1 = (k + 1) / segs;
           const xA = ax + dx * t0, zA = az + dz * t0;
           const xB = ax + dx * t1, zB = az + dz * t1;
           const mx = (xA + xB) / 2, mz = (zA + zB) / 2;
           const gy = localGroundY(mx, mz);
-          const panel = shadowed(new THREE.Mesh(new THREE.BoxGeometry(len / segs, fenceH, 0.1), fenceMat), true);
-          panel.position.set(mx, gy + fenceH / 2 - 0.08, mz);
-          panel.rotation.y = -Math.atan2(dz, dx);
-          houseGroup.add(panel);
+          if (isFarm && farmPicketGeo) {
+            // classic white picket fence: twin horizontal rails + pointed vertical pickets
+            const segLen = len / segs;
+            for (const ry of [0.32, 0.86]) {
+              const rail = shadowed(new THREE.Mesh(new THREE.BoxGeometry(segLen + 0.04, 0.08, 0.055), postMat), true);
+              rail.position.set(mx, gy + ry, mz);
+              rail.rotation.y = yaw;
+              houseGroup.add(rail);
+            }
+            const pCount = Math.max(2, Math.floor((segLen - 0.3) / 0.26) + 1);
+            for (let pi = 0; pi < pCount; pi++) {
+              const u = pCount > 1 ? pi / (pCount - 1) : 0.5;
+              const px = xA + (xB - xA) * (0.12 + u * 0.76);
+              const pz = zA + (zB - zA) * (0.12 + u * 0.76);
+              const py = localGroundY(px, pz);
+              const picket = shadowed(new THREE.Mesh(farmPicketGeo, fenceMat), true);
+              picket.position.set(px, py + 0.03, pz);
+              picket.rotation.y = yaw;
+              houseGroup.add(picket);
+            }
+          } else {
+            const panel = shadowed(new THREE.Mesh(new THREE.BoxGeometry(len / segs, fenceH, 0.1), fenceMat), true);
+            panel.position.set(mx, gy + fenceH / 2 - 0.08, mz);
+            panel.rotation.y = yaw;
+            houseGroup.add(panel);
+          }
         }
         for (let k = 0; k <= segs; k++) {
           const t = k / segs;
           const px = ax + dx * t, pz = az + dz * t;
           const gy = localGroundY(px, pz);
-          const post = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.16, fenceH + 0.14, 0.16), postMat), true);
-          post.position.set(px, gy + (fenceH + 0.14) / 2 - 0.08, pz);
+          const post = isFarm && farmPostGeo
+            ? shadowed(new THREE.Mesh(farmPostGeo, postMat), true)
+            : shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.16, fenceH + 0.14, 0.16), postMat), true);
+          post.position.set(px, isFarm ? gy - 0.05 : gy + (fenceH + 0.14) / 2 - 0.08, pz);
+          post.rotation.y = yaw;
           houseGroup.add(post);
         }
       };
@@ -1490,6 +1521,7 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   const collider = new CityCollider((x, z) => terrain.at(x, z), polys, { x0: B.x0 + 8, x1: B.x1 - 8, z0: B.z0 + 8, z1: B.z1 - 8 });
   collider.setWalkways(slabs, 0.16);
   for (const sh of stoopSolids) collider.addPoly(makePoly(sh.pts, sh.top)); // stoops, steps and yard fences
+  for (const fb of farmBoxes) collider.addBox(fb); // silos, tractors, windmills, hay bales, troughs, pasture fences
   const waterTop = (river ? river.bank : lake.y) + 2.2; // too tall to climb: the rat can't swim
   for (const w of waterPolys) collider.addPoly(makePoly(windCCW(w.pts), waterTop));
   const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff1b0 });
@@ -1695,6 +1727,8 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   }
   const flock = buildFlock(pigeonSpots, Math.round(((B.x1 - B.x0) * (B.z1 - B.z0)) / 1000), gradient, rng(1213)); // one bird per 1000 m²
   group.add(flock.group);
+  const livestock = new Livestock(data.parks, (x, z) => terrain.at(x, z), gradient);
+  group.add(livestock.group);
   {
     const covers = manholes.filter((m) => m[3] === 0), drains = manholes.filter((m) => m[3] === 1);
     const flatMat = (c: number) => {
@@ -1756,6 +1790,28 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     };
     const fbm = (x: number, z: number, seed: number, scale: number) => vnoise(x / scale, z / scale, seed) * 0.65 + vnoise((x * 2.1) / scale, (z * 2.1) / scale, seed + 91) * 0.35;
 
+    // crop fields & gravel farmyards stay clear of random wild trees, weeds and bushes
+    const farmNoWild = data.parks
+      .filter((p) => (p.k === 'cornfield' || p.k === 'wheatfield' || p.k === 'sunflower' || p.k === 'farmyard') && p.p.length >= 3)
+      .map((p) => {
+        const xs = p.p.map((q) => q[0]), zs = p.p.map((q) => q[1]);
+        return { x0: Math.min(...xs) - 1, x1: Math.max(...xs) + 1, z0: Math.min(...zs) - 1, z1: Math.max(...zs) + 1 };
+      });
+    const inFarmClear = (x: number, z: number): boolean => {
+      for (const b of farmNoWild) if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return true;
+      return false;
+    };
+    const pastureBounds = data.parks
+      .filter((p) => p.k === 'pasture' && p.p.length >= 3)
+      .map((p) => {
+        const xs = p.p.map((q) => q[0]), zs = p.p.map((q) => q[1]);
+        return { x0: Math.min(...xs) - 1, x1: Math.max(...xs) + 1, z0: Math.min(...zs) - 1, z1: Math.max(...zs) + 1 };
+      });
+    const inPasture = (x: number, z: number): boolean => {
+      for (const b of pastureBounds) if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return true;
+      return false;
+    };
+
     // pass 1: every open spot on a jittered grid
     const S = 1.5;
     const ox: number[] = [], oz: number[] = [], free3: boolean[] = [];
@@ -1763,7 +1819,7 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       for (let gz = B.z0 + 14; gz < B.z1 - 14; gz += S) {
         const x = gx + rand() * S, z = gz + rand() * S;
         const ci = cellAt(x, z);
-        if (near1[ci]) continue;
+        if (near1[ci] || inFarmClear(x, z)) continue;
         const road = segs.nearest(x, z, false);
         if (road && road.d < 0.7) continue;
         const al = segs.nearest(x, z, true);
@@ -1771,7 +1827,7 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
         if (collider.slab(x, z) > 0 || inBuilding(x, z)) continue;
         ox.push(x);
         oz.push(z);
-        free3.push(!near3[ci] && (!road || road.d > 3.2) && (!al || al.d > 3));
+        free3.push(!near3[ci] && !inPasture(x, z) && (!road || road.d > 3.2) && (!al || al.d > 3));
       }
     }
     const open = ox.length;
@@ -1932,7 +1988,6 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   }
 
   // ---- ground cover: grass tufts, flowers and bushes in the green spaces ----
-  const windUniform = { value: 0 };
   {
     const tufts: { x: number; z: number; s: number; c: number }[] = [];
     const flowers: { x: number; z: number; s: number; c: number }[] = [];
@@ -2278,7 +2333,13 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     signals,
     powerLines: flock,
     doors: { update: (dt: number, who: THREE.Vector3[]) => updateDoors(shops.doors, dt, who) },
-    plants: { update: (t: number) => { windUniform.value = t; } },
+    plants: {
+      update: (t: number) => {
+        windUniform.value = t;
+        for (let i = 0; i < farmWindRotors.length; i++) farmWindRotors[i].rotation.z = t * (0.9 + (i % 3) * 0.25);
+      },
+    },
+    livestock,
     size: { w: B.x1 - B.x0, d: B.z1 - B.z0 },
     osmCredit: data.osmCopyright,
     map: {
@@ -2286,11 +2347,12 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       water: data.water.filter((w) => w.length >= 3).map((w, i) => ({ pts: w, lake: i === data.lakeIdx })),
       roads: data.roads.filter((r) => !r.tu && DRIVABLE.has(r.k)).map((r) => ({ pts: r.p, w: r.w, alley: r.k === 'alley' })),
       buildings: [...rings, ...shops.footprints],
-      green: data.parks.filter((p) => PARK_COLOR[p.k] && p.p.length >= 3).map((p) => ({ pts: p.p, forest: forests.includes(p.p) })),
+      green: data.parks.filter((p) => PARK_COLOR[p.k] && p.p.length >= 3).map((p) => ({ pts: p.p, forest: forests.includes(p.p), kind: p.k })),
       rails: data.rails.map((r) => r.p),
       places: [
         ...(data.stores ?? []).map((st) => ({ name: st.name.split(' ').map((w) => w[0] + w.slice(1).toLowerCase()).join(' '), x: (st.rect[0] + st.rect[2]) / 2, z: (st.rect[1] + st.rect[3]) / 2 })),
         ...(data.courthouse ? [{ name: 'Courthouse', x: data.courthouse.x, z: data.courthouse.z }] : []),
+        { name: 'Farmlands', x: -495, z: -35 },
         { name: 'The nest', x: nest.x, z: nest.z },
         ...(data.stations ?? []).map((st) => ({ name: `${st.name[0]}${st.name.slice(1).toLowerCase()} stn`, x: st.p[0], z: st.p[1] })),
         ...(river && data.water.length ? [{ name: river.name, x: B.x0 + 160, z: data.water[0].reduce((a, q) => a + q[1], 0) / data.water[0].length }] : []),

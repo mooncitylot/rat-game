@@ -647,7 +647,7 @@ export class Human {
     const dx = rat.pos.x - this.pos.x, dz = rat.pos.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
     const busy = this.state === 'notice' || this.state === 'windup' || this.state === 'recover' || this.state === 'startle';
-    if (!busy && !rat.cloaked && this.cooldown <= 0 && dist < REACH && Math.abs(rat.pos.y - this.pos.y) < 1.5) {
+    if (!busy && !rat.hidden && this.cooldown <= 0 && dist < REACH && Math.abs(rat.pos.y - this.pos.y) < 1.5) {
       this.resume = this.state === 'pause' ? 'walk' : this.state;
       this.state = 'notice';
       this.timer = 0.28;
@@ -676,7 +676,7 @@ export class Human {
         break;
       case 'notice': {
         this.waitingAtCurb = false;
-        if (rat.cloaked) {
+        if (rat.hidden) {
           this.state = this.resume === 'cross' ? 'cross' : 'walk';
           this.cooldown = Math.max(this.cooldown, 0.6);
           break;
@@ -692,7 +692,7 @@ export class Human {
         break;
       }
       case 'windup': {
-        if (rat.cloaked) {
+        if (rat.hidden) {
           this.ring.visible = false;
           this.state = this.resume === 'cross' ? 'cross' : 'walk';
           this.cooldown = Math.max(this.cooldown, 0.8);

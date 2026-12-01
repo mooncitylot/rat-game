@@ -74,7 +74,19 @@ export class MapView {
     }
     for (const g of this.map.green) {
       path(g.pts, true);
-      c.fillStyle = g.forest ? '#5c9a54' : '#a9cf8a';
+      c.fillStyle = g.kind === 'wheatfield'
+        ? '#dfc268'
+        : g.kind === 'cornfield'
+          ? '#b8b45c'
+          : g.kind === 'sunflower'
+            ? '#e8c448'
+            : g.kind === 'pasture'
+              ? '#98c272'
+              : g.kind === 'farmyard'
+                ? '#cfc5b4'
+                : g.forest
+                  ? '#5c9a54'
+                  : '#a9cf8a';
       c.fill();
     }
     c.lineCap = c.lineJoin = 'round';

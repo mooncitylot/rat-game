@@ -454,21 +454,30 @@ for (let bi = 0; bi < N; bi++) {
     }
   }
 
-  // Helper: place a farmstead (driveway + farmhouse + big red barn + shed + trees)
+  // Helper: place a farmstead (gravel driveway + farmyard + farmhouse + big red barn + equipment shed + windbreak)
   const addFarmstead = (fx, fz, roadZ) => {
     const dir = fz > roadZ ? 1 : -1;
-    // gravel/service driveway from road to farmyard
-    road('service', '', 4.2, [P2(fx, roadZ), P2(fx, fz - dir * 10)]);
+    // gravel farmyard pad connecting driveway, barn apron, and shed
+    const yz0 = Math.min(fz - 11, fz + dir * 17);
+    const yz1 = Math.max(fz + 11, fz + dir * 17);
+    parks.push({ k: 'farmyard', p: rect(fx - 16, yz0, fx + 28, yz1) });
+    // gravel/service driveway from road into the farmyard
+    road('service', '', 4.4, [P2(fx, roadZ), P2(fx, fz - dir * 8)]);
     // farmhouse (2-storey)
     addBuilding('farmhouse', 2, fx - 14, fz - 6, fx - 2, fz + 6);
     // big red barn
     addBuilding('barn', 2, fx + 5, fz - 9, fx + 23, fz + 9);
-    // small equipment shed
-    addBuilding('garage', 1, fx - 12, fz + dir * 10, fx - 4, fz + dir * 16);
-    // windbreak trees around the farmstead
-    for (let k = 0; k < 7; k++) {
-      trees.push(P2(fx + between(-22, 28), fz + dir * between(14, 24)));
+    // rustic equipment shed
+    addBuilding('shed', 1, fx - 12, fz + dir * 10, fx - 3, fz + dir * 16);
+    // windbreak shelterbelt trees along the back & flanks of the farmstead
+    for (let k = 0; k < 9; k++) {
+      const tx = fx - 22 + k * 6.4 + between(-1.2, 1.2);
+      const tz = fz + dir * between(19, 25);
+      trees.push(P2(tx, tz));
     }
+    // a couple shade trees near the farmhouse yard
+    trees.push(P2(fx - 19, fz + between(-6, 6)));
+    trees.push(P2(fx - 18, fz - dir * between(8, 12)));
   };
 
   // 5 farmsteads along the country roads
@@ -478,19 +487,19 @@ for (let bi = 0; bi < N; bi++) {
   addFarmstead(-578, 35, LZ[3]);
   addFarmstead(-412, 310, LZ[5]);
 
-  // Cornfield parcels filling the open farmland between roads (avoiding river & farmsteads)
-  const cornfields = [
-    [-646, -320, -509, -234],
-    [-481, -320, -348, -280],
-    [-646, -150, -509, -14],
-    [-481, -206, -348, -64],
-    [-646, 68, -509, 152],
-    [-481, 14, -348, 155],
-    [-646, 284, -509, 372],
-    [-481, 336, -348, 372],
+  // Diverse farmland parcels filling the open country between roads (avoiding river & farmsteads)
+  const farmFields = [
+    ['cornfield', -646, -320, -509, -234],
+    ['wheatfield', -481, -320, -348, -280],
+    ['pasture', -646, -150, -509, -14],
+    ['cornfield', -481, -206, -348, -64],
+    ['wheatfield', -646, 68, -509, 152],
+    ['sunflower', -481, 14, -348, 155],
+    ['pasture', -646, 284, -509, 372],
+    ['cornfield', -481, 336, -348, 372],
   ];
-  for (const [x0, z0, x1, z1] of cornfields) {
-    parks.push({ k: 'cornfield', p: rect(x0, z0, x1, z1) });
+  for (const [kind, x0, z0, x1, z1] of farmFields) {
+    parks.push({ k: kind, p: rect(x0, z0, x1, z1) });
   }
 }
 

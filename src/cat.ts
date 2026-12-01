@@ -113,8 +113,8 @@ export class Cat {
     const reachable = rat.pos.y < 0.9 && !(rat.mode === 'climb' && rat.pos.y > 0.5);
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const cosA = (dx * fx + dz * fz) / Math.max(dist, 1e-3);
-    const sees = !rat.cloaked && reachable && dist < env.sight && (cosA > 0.2 || dist < 3.5) && !world.blocked(this.pos.x, this.pos.z, rat.pos.x, rat.pos.z, 0.5);
-    const aware = !rat.cloaked && dist < env.sight * 1.3 && rat.pos.y < 6; // can still glare up at you
+    const sees = !rat.hidden && reachable && dist < env.sight && (cosA > 0.2 || dist < 3.5) && !world.blocked(this.pos.x, this.pos.z, rat.pos.x, rat.pos.z, 0.5);
+    const aware = !rat.hidden && dist < env.sight * 1.3 && rat.pos.y < 6; // can still glare up at you
 
     let speed = 0;
     let bite = false;

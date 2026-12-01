@@ -330,7 +330,8 @@ const toggleCloak = () => {
   if (mapView?.open) return;
   if (rat.toggleCloak()) {
     sfx.cloak(rat.cloaked);
-    setTouchToggles(rat.cloaked, ink.thermal);
+    $('disguise').classList.toggle('on', rat.disguised);
+    setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
   }
 };
 const toggleVision = () => {
@@ -338,7 +339,16 @@ const toggleVision = () => {
   ink.thermal = !ink.thermal;
   sfx.vision(ink.thermal);
   $('vision').classList.toggle('on', ink.thermal);
-  setTouchToggles(rat.cloaked, ink.thermal);
+  setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
+};
+const toggleDisguise = () => {
+  if (mapView?.open) return;
+  if (rat.toggleDisguise()) {
+    sfx.disguise(rat.disguised);
+    $('disguise').classList.toggle('on', rat.disguised);
+    setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
+    if (rat.disguised) toast('4 RATS IN A TRENCH COAT', 1.6);
+  }
 };
 
 // ---- input ----
@@ -352,6 +362,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && mapView?.open) mapView.setOpen(false);
   if (e.code === 'KeyN') atmo.skipHours(1);
   if (e.code === 'KeyC') toggleCloak();
+  if (e.code === 'KeyT') toggleDisguise();
   if (e.code === 'KeyV') toggleVision();
   if (e.code === 'Backquote' || e.code === 'F3') {
     e.preventDefault();
@@ -386,7 +397,7 @@ function pollGamepad(): void {
     sfx.init();
   }
 }
-initTouch(() => toggleMap(), toggleCloak, toggleVision);
+initTouch(() => toggleMap(), toggleCloak, toggleVision, toggleDisguise);
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 addEventListener('mousemove', (e) => {
@@ -427,7 +438,8 @@ const camDist = Number(new URLSearchParams(location.search).get('dist') ?? 2.7);
 const BASE_FOV = 60;
 let stepT = 0;
 let lastFuel = '', lastCloak = '', lastCloakState = '', lastClock = '', lastWx = '';
-let wasCloaked = false;
+let wasCloaked = false, wasDisguised = false;
+let disguiseCamMix = 0;
 
 // ---- GTA-style minimap + street name ----
 const minimapEl = $('minimap') as HTMLCanvasElement;
@@ -562,6 +574,10 @@ function frame(now: number) {
     }
   }
 
+  // ---- pasture livestock: cows flee the rat, bulls charge ----
+  const bullHit = world.livestock?.update(dt, rat);
+  if (bullHit) takeHit(bullHit.hitX, bullHit.hitZ, 'BULL!');
+
   setCarNight(env.night);
   sfx.setTrain(trains.update(dt, rat.pos, env.night));
   // ---- cars + pedestrians: many exist, but only those near the rat are shown and simulated ----
@@ -650,9 +666,15 @@ function frame(now: number) {
   if (fuel !== lastFuel) $('fuelbar').style.width = lastFuel = fuel;
   if (wasCloaked && !rat.cloaked && rat.cloakCooldown > 0) {
     sfx.cloak(false);
-    setTouchToggles(false, ink.thermal);
+    setTouchToggles(false, ink.thermal, rat.disguised);
   }
   wasCloaked = rat.cloaked;
+  if (wasDisguised !== rat.disguised) {
+    if (wasDisguised && !rat.disguised) sfx.disguise(false);
+    wasDisguised = rat.disguised;
+    $('disguise').classList.toggle('on', rat.disguised);
+    setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
+  }
   const cloakPct = `${Math.round((rat.cloak / MAX_CLOAK) * 100)}%`;
   if (cloakPct !== lastCloak) $('cloakbar').style.width = lastCloak = cloakPct;
   const cloakState = rat.cloaked ? 'on' : rat.cloakCooldown > 0 ? 'cd' : '';
@@ -669,9 +691,10 @@ function frame(now: number) {
   const wx = env.night > 0.5 ? 'CLEAR NIGHT' : 'CLEAR';
   if (wx !== lastWx) $('wx').textContent = lastWx = wx;
 
-  // ---- follow camera (orbit behind the rat, never inside a wall) ----
-  const dist = camDist;
-  lookAt.set(rat.pos.x, rat.pos.y + 0.28 + debugLift, rat.pos.z);
+  // ---- follow camera (orbit behind the rat, smoothly lifting when tall in a trench coat) ----
+  disguiseCamMix += ((rat.disguised ? 1 : 0) - disguiseCamMix) * Math.min(1, realDt * 6);
+  const dist = camDist + disguiseCamMix * 1.55;
+  lookAt.set(rat.pos.x, rat.pos.y + 0.28 + disguiseCamMix * 0.95 + debugLift, rat.pos.z);
   camPos.set(
     lookAt.x + Math.sin(camYaw) * Math.cos(camPitch) * dist,
     lookAt.y + Math.sin(camPitch) * dist,

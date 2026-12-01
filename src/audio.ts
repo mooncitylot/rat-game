@@ -42,15 +42,18 @@ export class Sfx {
     tlp.type = 'bandpass';
     tlp.frequency.value = 140;
     tlp.Q.value = 0.9;
-    this.trainGain = ctx.createGain();
-    this.trainGain.gain.value = 0;
+    // modulate a separate stage BEFORE trainGain so trainGain = 0 is truly silent
+    const clackMod = ctx.createGain();
+    clackMod.gain.value = 1.0;
     const clack = ctx.createOscillator();
     clack.frequency.value = 7; // wheel joints
     const clackAmt = ctx.createGain();
     clackAmt.gain.value = 0.35;
-    clack.connect(clackAmt).connect(this.trainGain.gain);
+    clack.connect(clackAmt).connect(clackMod.gain);
     clack.start();
-    tr.connect(tlp).connect(this.trainGain).connect(this.master);
+    this.trainGain = ctx.createGain();
+    this.trainGain.gain.value = 0;
+    tr.connect(tlp).connect(clackMod).connect(this.trainGain).connect(this.master);
     tr.start();
   }
 
@@ -146,5 +149,18 @@ export class Sfx {
   vision(on: boolean): void {
     this.tone('square', on ? 180 : 520, on ? 680 : 160, 0.12, 0.1);
     this.tone('sine', on ? 880 : 440, on ? 1320 : 220, 0.16, 0.08, 0.05);
+  }
+  /** 3 summoned rats squeaking and hopping into a trench coat (or scattering out) */
+  disguise(on: boolean): void {
+    if (on) {
+      this.tone('sine', 780, 1420, 0.09, 0.11, 0);
+      this.tone('sine', 860, 1560, 0.09, 0.11, 0.09);
+      this.tone('sine', 940, 1720, 0.1, 0.12, 0.18);
+      this.burst(900, 1.4, 0.18, 0.14, 0.42, 320); // coat whoosh
+    } else {
+      this.burst(1100, 1.2, 0.14, 0.12, 0, 420);
+      this.tone('sine', 1350, 620, 0.09, 0.1, 0.03);
+      this.tone('sine', 1180, 520, 0.09, 0.1, 0.1);
+    }
   }
 }

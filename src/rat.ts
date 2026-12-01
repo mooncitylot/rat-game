@@ -53,6 +53,21 @@ export class Rat {
   cloak = MAX_CLOAK;
   cloaked = false;
   cloakCooldown = 0;
+  /** True while 4 rats are stacked inside the trench coat & fedora human disguise. */
+  disguised = false;
+  /** True while disguised or actively cloaked (pass undetected by cats, humans, cows, bulls). */
+  get hidden(): boolean {
+    return this.cloaked || this.disguised;
+  }
+
+  private disguisePhase: 'off' | 'summon' | 'active' | 'scatter' = 'off';
+  private disguiseT = 0;
+  private disguiseRoot = new THREE.Group();
+  private coatGroup = new THREE.Group();
+  private coatArms: THREE.Object3D[] = [];
+  private coatFeet: THREE.Object3D[] = [];
+  private coatTails: THREE.Object3D[] = [];
+  private helpers: { group: THREE.Group; legs: THREE.Mesh[]; angle: number }[] = [];
 
   private cloakMat: THREE.MeshToonMaterial;
   private cloakParts: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[]; shadow: boolean }[] = [];
@@ -88,8 +103,39 @@ export class Rat {
       return true;
     }
     if (this.cloakCooldown > 0 || this.cloak < 0.35) return false;
+    if (this.disguisePhase !== 'off') this.cancelDisguise();
     this.cloaked = true;
     return true;
+  }
+
+  /** Summon 3 helper rats to stack into a trench coat & fedora human disguise (or scatter them). */
+  toggleDisguise(): boolean {
+    if (this.mode === 'climb') return false;
+    if (this.disguisePhase === 'active' || this.disguisePhase === 'summon') {
+      this.cancelDisguise();
+      return true;
+    }
+    if (this.disguisePhase === 'scatter') return false;
+    this.cloaked = false;
+    this.flying = false;
+    this.disguisePhase = 'summon';
+    this.disguiseT = 0;
+    this.disguised = true;
+    this.disguiseRoot.visible = true;
+    this.coatGroup.visible = false;
+    for (const h of this.helpers) h.group.visible = true;
+    return true;
+  }
+
+  /** Scatter the 3 helper rats and drop the trench coat disguise. */
+  cancelDisguise(): void {
+    if (this.disguisePhase === 'off' || this.disguisePhase === 'scatter') return;
+    this.disguised = false;
+    this.disguisePhase = 'scatter';
+    this.disguiseT = 0;
+    this.body.visible = true;
+    this.coatGroup.visible = false;
+    for (const h of this.helpers) h.group.visible = true;
   }
 
   constructor(gradient: THREE.DataTexture) {
@@ -208,6 +254,178 @@ export class Rat {
         this.cloakParts.push({ mesh: o, mat: o.material, shadow: o.castShadow });
       }
     });
+
+    // ---- 3 summoned helper rats + classic trench coat & fedora human disguise (world-metre scale) ----
+    this.disguiseRoot.scale.setScalar(1 / RAT_SCALE);
+    this.disguiseRoot.visible = false;
+    this.group.add(this.disguiseRoot);
+
+    const helperFurs = [0x8c8176, 0x6b625a, 0x998b7c];
+    const helperAngles = [-2.15, 0.0, 2.15];
+    for (let hi = 0; hi < 3; hi++) {
+      const hg = new THREE.Group();
+      hg.scale.setScalar(RAT_SCALE * 0.96);
+      const hFur = toon(helperFurs[hi]);
+      const hAdd = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = true;
+        hg.add(m);
+        return m;
+      };
+      const ht = hAdd(new THREE.SphereGeometry(1, 12, 10), hFur);
+      ht.scale.set(0.27, 0.25, 0.54);
+      ht.position.set(0, 0.28, -0.05);
+      const hh = hAdd(new THREE.SphereGeometry(1, 10, 8), hFur);
+      hh.scale.set(0.17, 0.16, 0.2);
+      hh.position.set(0, 0.32, 0.5);
+      const hs = hAdd(new THREE.ConeGeometry(0.11, 0.26, 8), hFur);
+      hs.rotation.x = Math.PI / 2;
+      hs.position.set(0, 0.29, 0.72);
+      const hn = hAdd(new THREE.SphereGeometry(0.045, 6, 6), pink);
+      hn.position.set(0, 0.29, 0.86);
+      for (const s of [-1, 1]) {
+        const ear = hAdd(new THREE.SphereGeometry(1, 8, 6), pink);
+        ear.scale.set(0.11, 0.12, 0.03);
+        ear.position.set(s * 0.12, 0.46, 0.4);
+        const eye = hAdd(new THREE.SphereGeometry(0.032, 6, 6), black);
+        eye.position.set(s * 0.09, 0.36, 0.62);
+      }
+      const hLegs: THREE.Mesh[] = [];
+      for (const [lx, lz] of [[-0.18, 0.28], [0.18, 0.28], [-0.18, -0.28], [0.18, -0.28]]) {
+        const leg = hAdd(new THREE.SphereGeometry(0.09, 6, 6), pink);
+        leg.position.set(lx, 0.08, lz);
+        hLegs.push(leg);
+      }
+      const hTail = hAdd(new THREE.CylinderGeometry(0.025, 0.045, 0.85, 6), pink);
+      hTail.rotation.x = Math.PI / 2 - 0.18;
+      hTail.position.set(0, 0.22, -0.92);
+
+      hg.visible = false;
+      this.disguiseRoot.add(hg);
+      this.helpers.push({ group: hg, legs: hLegs, angle: helperAngles[hi] });
+    }
+
+    // ---- Trench coat + wide-brimmed fedora hat + sneaky rat details ----
+    const coatMat = toon(0xcab48a); // classic khaki trench coat
+    const coatDark = toon(0xb59c72); // upturned collar, lapels & storm flap
+    coatDark.side = THREE.DoubleSide;
+    const beltMat = toon(0x6c5135);
+    const buckleMat = toon(0xe0b844);
+    const hatMat = toon(0x5a4130); // classic brown fedora
+    const bandMat = toon(0x281e18);
+    const shadesMat = new THREE.MeshBasicMaterial({ color: 0x16161e });
+    const cAdd = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = this.coatGroup) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+
+    // contoured flared trench coat body (wider across shoulders, slightly oval front-to-back)
+    const coatLower = cAdd(new THREE.CylinderGeometry(0.24, 0.36, 0.9, 16), coatMat);
+    coatLower.scale.set(1.08, 1, 0.82);
+    coatLower.position.set(0, 0.55, 0);
+    const coatUpper = cAdd(new THREE.CylinderGeometry(0.29, 0.24, 0.46, 16), coatMat);
+    coatUpper.scale.set(1.12, 1, 0.78);
+    coatUpper.position.set(0, 1.22, 0);
+    // smooth rounded shoulders & tailored storm-flap yoke (no boxy blocks)
+    const shoulders = cAdd(new THREE.SphereGeometry(0.32, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), coatDark);
+    shoulders.scale.set(1.12, 0.52, 0.76);
+    shoulders.position.set(0, 1.4, 0);
+    // double-breasted notched lapels framing the upper chest
+    for (const s of [-1, 1]) {
+      const lapel = cAdd(new THREE.ConeGeometry(0.085, 0.28, 4), coatDark);
+      lapel.scale.set(1.0, 1.0, 0.28);
+      lapel.position.set(s * 0.11, 1.38, 0.21);
+      lapel.rotation.z = -s * 0.34;
+      lapel.rotation.x = -0.18;
+    }
+    // upturned mystery collar flaring slightly around the top rat's neck
+    const collar = cAdd(new THREE.CylinderGeometry(0.22, 0.18, 0.18, 16, 1, true), coatDark);
+    collar.scale.set(1.02, 1, 0.92);
+    collar.position.set(0, 1.56, 0);
+    // waist belt + brass buckle
+    const belt = cAdd(new THREE.CylinderGeometry(0.255, 0.255, 0.08, 16), beltMat);
+    belt.scale.set(1.08, 1, 0.82);
+    belt.position.set(0, 1.0, 0);
+    const buckle = cAdd(new THREE.BoxGeometry(0.11, 0.095, 0.035), buckleMat);
+    buckle.position.set(0, 1.0, 0.215);
+    // double-breasted coat buttons
+    for (const bx of [-0.085, 0.085]) {
+      for (const by of [0.82, 1.12, 1.3]) {
+        const btn = cAdd(new THREE.SphereGeometry(0.023, 6, 6), beltMat);
+        btn.position.set(bx, by, 0.22);
+      }
+    }
+    // two swinging trench-coat sleeves with smooth rounded shoulder caps
+    for (const s of [-1, 1]) {
+      const arm = new THREE.Group();
+      arm.position.set(s * 0.31, 1.41, 0);
+      const shoulderCap = cAdd(new THREE.SphereGeometry(0.098, 12, 10), coatMat, arm);
+      shoulderCap.scale.set(1.05, 0.92, 0.95);
+      const sleeve = cAdd(new THREE.CylinderGeometry(0.086, 0.072, 0.54, 12), coatMat, arm);
+      sleeve.position.set(0.015 * s, -0.27, 0);
+      sleeve.rotation.z = s * 0.05;
+      const cuff = cAdd(new THREE.CylinderGeometry(0.078, 0.078, 0.06, 12), coatDark, arm);
+      cuff.position.set(0.028 * s, -0.52, 0);
+      const paw = cAdd(new THREE.SphereGeometry(0.052, 8, 6), pink, arm);
+      paw.position.set(0.028 * s, -0.57, 0.01);
+      this.coatGroup.add(arm);
+      this.coatArms.push(arm);
+    }
+    // tiny scurrying rat feet peeking beneath the coat hem
+    for (const fx of [-0.14, 0.14]) {
+      const foot = new THREE.Group();
+      foot.position.set(fx, 0.09, 0);
+      const shoe = cAdd(new THREE.SphereGeometry(0.075, 8, 6), pink, foot);
+      shoe.scale.set(0.9, 0.55, 1.55);
+      shoe.position.set(0, -0.04, 0.06);
+      this.coatGroup.add(foot);
+      this.coatFeet.push(foot);
+    }
+    // 3 sneaky pink rat tails poking out the back slit of the trench coat
+    for (let ti = 0; ti < 3; ti++) {
+      const tPivot = new THREE.Group();
+      tPivot.position.set((ti - 1) * 0.09, 0.32 + ti * 0.12, -0.32);
+      const tMesh = cAdd(new THREE.CylinderGeometry(0.014, 0.022, 0.34, 6), pink, tPivot);
+      tMesh.rotation.x = Math.PI / 2 - 0.35;
+      tMesh.position.set(0, -0.04, -0.16);
+      this.coatGroup.add(tPivot);
+      this.coatTails.push(tPivot);
+    }
+    // top rat head peeking above the upturned collar + cool sunglasses + wide-brimmed fedora
+    const topHead = cAdd(new THREE.SphereGeometry(0.145, 12, 10), fur);
+    topHead.scale.set(1, 0.92, 1.15);
+    topHead.position.set(0, 1.66, 0.04);
+    const topSnout = cAdd(new THREE.ConeGeometry(0.075, 0.18, 8), fur);
+    topSnout.rotation.x = Math.PI / 2;
+    topSnout.position.set(0, 1.64, 0.22);
+    const topNose = cAdd(new THREE.SphereGeometry(0.03, 6, 6), pink);
+    topNose.position.set(0, 1.64, 0.31);
+    for (const s of [-1, 1]) {
+      const ear = cAdd(new THREE.SphereGeometry(0.075, 8, 6), pink);
+      ear.scale.set(0.85, 0.95, 0.25);
+      ear.position.set(s * 0.12, 1.74, -0.01);
+      const lens = cAdd(new THREE.BoxGeometry(0.085, 0.055, 0.025), shadesMat);
+      lens.position.set(s * 0.058, 1.68, 0.19);
+    }
+    const bridge = cAdd(new THREE.BoxGeometry(0.04, 0.018, 0.02), shadesMat);
+    bridge.position.set(0, 1.685, 0.19);
+    // classic detective fedora tilted slightly forward
+    const hatGroup = new THREE.Group();
+    hatGroup.position.set(0, 1.77, 0.02);
+    hatGroup.rotation.x = 0.08;
+    const brim = cAdd(new THREE.CylinderGeometry(0.32, 0.34, 0.032, 16), hatMat, hatGroup);
+    brim.position.y = 0;
+    const crown = cAdd(new THREE.CylinderGeometry(0.15, 0.185, 0.19, 14), hatMat, hatGroup);
+    crown.position.y = 0.1;
+    const ribbon = cAdd(new THREE.CylinderGeometry(0.188, 0.19, 0.045, 14), bandMat, hatGroup);
+    ribbon.position.y = 0.035;
+    this.coatGroup.add(hatGroup);
+
+    this.coatGroup.visible = false;
+    this.disguiseRoot.add(this.coatGroup);
   }
 
   spawn(p: THREE.Vector3): void {
@@ -217,6 +435,13 @@ export class Rat {
     this.cloak = MAX_CLOAK;
     this.cloaked = false;
     this.cloakCooldown = 0;
+    this.disguised = false;
+    this.disguisePhase = 'off';
+    this.disguiseT = 0;
+    this.disguiseRoot.visible = false;
+    this.coatGroup.visible = false;
+    this.body.visible = true;
+    for (const h of this.helpers) h.group.visible = false;
     this.grounded = true;
     this.mode = 'walk';
     this.pipe = null;
@@ -239,6 +464,7 @@ export class Rat {
   hit(fromX: number, fromZ: number): boolean {
     if (this.hurt > 0) return false;
     this.hurt = 1.8;
+    if (this.disguisePhase !== 'off') this.cancelDisguise();
     if (this.mode === 'climb') {
       this.mode = 'walk';
       this.pipe = null;
@@ -288,7 +514,7 @@ export class Rat {
       len = Math.abs(fwd);
       if (len > 0.05) this.back = fwd < 0;
     }
-    const top = (input.sprint ? 7.5 : 4.4) * (this.flying ? FLY_SPEED_MULT : 1) * (this.back ? 0.5 : 1); // flying flag is last frame's
+    const top = (input.sprint ? 7.5 : 4.4) * (this.flying ? FLY_SPEED_MULT : 1) * (this.back ? 0.5 : 1) * (this.disguised ? 0.85 : 1); // flying flag is last frame's
     const want = len * top;
     this.speed += (want - this.speed) * Math.min(1, dt * 14); // snappy accel, rat-like
     const mag = len > 0.05 ? len : 0;
@@ -302,8 +528,8 @@ export class Rat {
 
     level.collider.pushOut(this.pos, RAT_RADIUS, STEP);
 
-    // run at a drainpipe to start climbing
-    if (this.cd <= 0 && this.speed > 1.5 && mag > 0.05) {
+    // run at a drainpipe to start climbing (not while stacked in a trench coat)
+    if (!this.disguised && this.cd <= 0 && this.speed > 1.5 && mag > 0.05) {
       for (const p of level.pipes) {
         if (this.pos.y > p.top - 0.6) continue;
         const ax = p.x + p.nx * 0.32, az = p.z + p.nz * 0.32;
@@ -321,8 +547,8 @@ export class Rat {
       this.grounded = false;
       this.jumped = true;
     }
-    // tail-rotor flight: hold space in the air
-    this.flying = input.jump && !this.grounded && this.fuel > 0;
+    // tail-rotor flight: hold space in the air (disabled while inside the trench coat)
+    this.flying = !this.disguised && input.jump && !this.grounded && this.fuel > 0;
     if (this.flying) {
       this.fuel = Math.max(0, this.fuel - dt);
       this.vy = Math.min(MAX_RISE, this.vy + THRUST * dt);
@@ -339,7 +565,93 @@ export class Rat {
       this.grounded = false;
     }
 
+    this.updateDisguise(dt);
     this.animate(dt);
+  }
+
+  private updateDisguise(dt: number): void {
+    if (this.disguisePhase === 'off') return;
+    this.disguiseT += dt;
+    const run = Math.min(1, this.speed / 4.2);
+
+    if (this.disguisePhase === 'summon') {
+      const SUMMON_DUR = 0.85;
+      const u = Math.min(1, this.disguiseT / SUMMON_DUR);
+      if (u < 0.52) {
+        // 3 helper rats pop in around the player rat, sprint inward, and leap into a 4-rat totem stack
+        const k = u / 0.52;
+        const ease = 1 - (1 - k) * (1 - k);
+        this.body.visible = true;
+        this.coatGroup.visible = false;
+        this.helpers.forEach((h, i) => {
+          const r = (1 - ease) * 2.1;
+          const hop = Math.sin(k * Math.PI) * (0.45 + i * 0.28);
+          const stackY = ease * (0.34 + i * 0.34);
+          h.group.visible = true;
+          h.group.scale.setScalar(RAT_SCALE * 0.96 * Math.min(1, k * 3));
+          h.group.position.set(Math.sin(h.angle) * r, stackY + hop * (1 - ease * 0.4), Math.cos(h.angle) * r);
+          h.group.rotation.y = h.angle + Math.PI;
+          h.legs.forEach((leg, li) => {
+            leg.position.z = (li < 2 ? 0.28 : -0.28) + Math.sin(this.disguiseT * 28 + li * 1.6) * 0.14;
+          });
+        });
+      } else {
+        // Trench coat + fedora pops/unfolds over the 4-rat stack with an elastic bounce!
+        const k = (u - 0.52) / 0.48;
+        const pop = k < 0.7 ? (k / 0.7) * 1.1 : 1.1 - ((k - 0.7) / 0.3) * 0.1;
+        this.body.visible = false;
+        for (const h of this.helpers) h.group.visible = false;
+        this.coatGroup.visible = true;
+        this.coatGroup.scale.set(pop, pop, pop);
+        this.coatGroup.rotation.z = Math.sin(k * Math.PI * 2) * 0.08 * (1 - k);
+      }
+      if (u >= 1) {
+        this.disguisePhase = 'active';
+        this.coatGroup.scale.set(1, 1, 1);
+      }
+    } else if (this.disguisePhase === 'active') {
+      this.body.visible = false;
+      this.coatGroup.visible = true;
+      const walkPh = this.t * 1.35;
+      // Comical top-heavy trench coat wobble + tiny scurrying feet + wiggling back tails
+      this.coatGroup.rotation.z = Math.sin(walkPh) * (0.04 + 0.09 * run);
+      this.coatGroup.rotation.x = run * 0.06;
+      this.coatGroup.position.y = Math.abs(Math.sin(walkPh)) * 0.045 * run;
+      this.coatArms.forEach((arm, i) => {
+        arm.rotation.x = Math.sin(walkPh + i * Math.PI) * 0.45 * run;
+        arm.rotation.z = (i === 0 ? -1 : 1) * (0.08 + 0.06 * run);
+      });
+      this.coatFeet.forEach((foot, i) => {
+        const ph = walkPh * 1.6 + i * Math.PI;
+        foot.position.z = Math.sin(ph) * 0.14 * run;
+        foot.position.y = 0.09 + Math.max(0, Math.cos(ph)) * 0.06 * run;
+      });
+      this.coatTails.forEach((tail, i) => {
+        tail.rotation.y = Math.sin(this.t * 2.4 + i * 1.7) * (0.28 + 0.25 * run);
+      });
+    } else if (this.disguisePhase === 'scatter') {
+      const SCATTER_DUR = 0.55;
+      const u = Math.min(1, this.disguiseT / SCATTER_DUR);
+      this.body.visible = true;
+      this.coatGroup.visible = false;
+      this.helpers.forEach((h, i) => {
+        const r = u * 2.8;
+        const hop = Math.sin(Math.min(1, u * 1.4) * Math.PI) * (0.55 + i * 0.18);
+        const fadeScale = u > 0.72 ? 1 - (u - 0.72) / 0.28 : 1;
+        h.group.visible = true;
+        h.group.scale.setScalar(RAT_SCALE * 0.96 * Math.max(0.01, fadeScale));
+        h.group.position.set(Math.sin(h.angle) * r, hop, Math.cos(h.angle) * r);
+        h.group.rotation.y = h.angle;
+        h.legs.forEach((leg, li) => {
+          leg.position.z = (li < 2 ? 0.28 : -0.28) + Math.sin(this.disguiseT * 30 + li * 1.6) * 0.15;
+        });
+      });
+      if (u >= 1) {
+        this.disguisePhase = 'off';
+        this.disguiseRoot.visible = false;
+        for (const h of this.helpers) h.group.visible = false;
+      }
+    }
   }
 
   private updateCloak(dt: number): void {

@@ -3,13 +3,15 @@ export const touch = { enabled: false, x: 0, z: 0, lookDX: 0, lookDY: 0, jump: f
 
 let cloakBtn: HTMLElement | null = null;
 let visionBtn: HTMLElement | null = null;
+let coatBtn: HTMLElement | null = null;
 
-export function setTouchToggles(cloak: boolean, vision: boolean): void {
+export function setTouchToggles(cloak: boolean, vision: boolean, coat = false): void {
   cloakBtn?.classList.toggle('active', cloak);
   visionBtn?.classList.toggle('active', vision);
+  coatBtn?.classList.toggle('active', coat);
 }
 
-export function initTouch(onMap: () => void, onCloak: () => void, onVision: () => void): void {
+export function initTouch(onMap: () => void, onCloak: () => void, onVision: () => void, onCoat?: () => void): void {
   if (!matchMedia('(pointer: coarse)').matches && !('ontouchstart' in window)) return;
   touch.enabled = true;
   document.body.classList.add('touch');
@@ -32,8 +34,10 @@ export function initTouch(onMap: () => void, onCloak: () => void, onVision: () =
     #tc .map { right: calc(20px + env(safe-area-inset-right)); bottom: calc(136px + env(safe-area-inset-bottom)); width: 54px; height: 54px; }
     #tc .cloak { right: calc(124px + env(safe-area-inset-right)); bottom: calc(112px + env(safe-area-inset-bottom)); width: 58px; height: 58px; font-size: 11px; }
     #tc .vision { right: calc(124px + env(safe-area-inset-right)); bottom: calc(182px + env(safe-area-inset-bottom)); width: 58px; height: 58px; font-size: 11px; }
+    #tc .coat { right: calc(192px + env(safe-area-inset-right)); bottom: calc(112px + env(safe-area-inset-bottom)); width: 58px; height: 58px; font-size: 11px; }
     #tc .cloak.active { border-color: #48e5ff; background: rgba(72,229,255,.45); color: #fff; box-shadow: 0 0 10px rgba(72,229,255,.6); }
     #tc .vision.active { border-color: #ff8c2a; background: rgba(255,140,42,.5); color: #14121c; box-shadow: 0 0 10px rgba(255,140,42,.6); }
+    #tc .coat.active { border-color: #e2c58a; background: rgba(226,197,138,.55); color: #14121c; box-shadow: 0 0 10px rgba(226,197,138,.6); }
   `;
   document.head.appendChild(css);
 
@@ -44,12 +48,14 @@ export function initTouch(onMap: () => void, onCloak: () => void, onVision: () =
     <div class="zone zr"></div>
     <div class="btn map" data-b="map">MAP</div>
     <div class="btn vision" data-b="vision">HEAT</div>
+    <div class="btn coat" data-b="coat">COAT</div>
     <div class="btn cloak" data-b="cloak">CLOAK</div>
     <div class="btn run" data-b="sprint">RUN</div>
     <div class="btn jump" data-b="jump">JUMP</div>`;
   document.body.appendChild(root);
   cloakBtn = root.querySelector<HTMLElement>('.cloak');
   visionBtn = root.querySelector<HTMLElement>('.vision');
+  coatBtn = root.querySelector<HTMLElement>('.coat');
 
   const zl = root.querySelector<HTMLElement>('.zl')!;
   const zr = root.querySelector<HTMLElement>('.zr')!;
@@ -119,6 +125,7 @@ export function initTouch(onMap: () => void, onCloak: () => void, onVision: () =
       else if (which === 'sprint') touch.sprint = true;
       else if (which === 'cloak') onCloak();
       else if (which === 'vision') onVision();
+      else if (which === 'coat') onCoat?.();
       else onMap();
     });
     const up = () => {

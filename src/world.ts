@@ -55,7 +55,7 @@ export interface World {
     water: { pts: [number, number][]; lake: boolean }[];
     roads: { pts: [number, number][]; w: number; alley: boolean }[];
     buildings: [number, number][][];
-    green: { pts: [number, number][]; forest: boolean }[];
+    green: { pts: [number, number][]; forest: boolean; kind?: string }[];
     rails: [number, number][][];
     places: { name: string; x: number; z: number }[];
   };
@@ -71,6 +71,7 @@ export interface World {
   signals: TrafficSignals;
   powerLines?: { update: (dt: number, time: number, rat: THREE.Vector3) => void };
   plants?: { update: (t: number) => void };
+  livestock?: { update: (dt: number, rat: { pos: THREE.Vector3; hidden: boolean }) => { hitX: number; hitZ: number } | null };
   /** automatic doors: open for anyone near; returns the watcher's distance to a door that just started opening */
   doors?: { update: (dt: number, who: THREE.Vector3[]) => number };
   size: { w: number; d: number };
