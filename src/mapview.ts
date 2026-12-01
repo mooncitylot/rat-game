@@ -166,4 +166,135 @@ export class MapView {
     c.stroke();
     c.restore();
   }
+
+  /** GTA-style rotating circular radar centered on the rat; camera look direction is always up. */
+  drawMinimap(
+    cv: HTMLCanvasElement,
+    x: number,
+    z: number,
+    camYaw: number,
+    ratYaw: number,
+    marks: readonly { x: number; z: number; kind: 'cheese' | 'nest' }[] = [],
+  ): void {
+    const c = cv.getContext('2d')!;
+    const size = cv.width;
+    const half = size / 2;
+    const radius = half - 14; // leave room for the rim + N badge
+    const worldRange = 95; // metres from center to rim
+    const scale = radius / worldRange; // minimap px per world metre
+    const b = this.map.bounds;
+    const basePxPerM = this.W / (b.x1 - b.x0);
+    const imgScale = scale / basePxPerM;
+
+    c.clearRect(0, 0, size, size);
+
+    // clipped rotating map disc
+    c.save();
+    c.beginPath();
+    c.arc(half, half, radius, 0, Math.PI * 2);
+    c.clip();
+
+    c.fillStyle = '#8fb8d8'; // water outside map bounds
+    c.fillRect(0, 0, size, size);
+
+    const [bx, by] = this.px(x, z);
+    c.save();
+    c.translate(half, half);
+    c.rotate(camYaw);
+    c.scale(imgScale, imgScale);
+    c.drawImage(this.base, -bx, -by);
+    c.restore();
+
+    // subtle inner vignette so blips pop
+    const grad = c.createRadialGradient(half, half, radius * 0.65, half, half, radius);
+    grad.addColorStop(0, 'rgba(20,18,28,0)');
+    grad.addColorStop(1, 'rgba(20,18,28,0.32)');
+    c.fillStyle = grad;
+    c.fillRect(0, 0, size, size);
+    c.restore();
+
+    // radar rim
+    c.beginPath();
+    c.arc(half, half, radius, 0, Math.PI * 2);
+    c.lineWidth = 4;
+    c.strokeStyle = '#14121c';
+    c.stroke();
+    c.beginPath();
+    c.arc(half, half, radius + 3, 0, Math.PI * 2);
+    c.lineWidth = 2;
+    c.strokeStyle = '#efe6d2';
+    c.stroke();
+
+    // objectives (clamped to rim when outside radar range)
+    const cos = Math.cos(camYaw), sin = Math.sin(camYaw);
+    for (const m of marks) {
+      const dx = m.x - x, dz = m.z - z;
+      let rx = (dx * cos - dz * sin) * scale;
+      let ry = (dx * sin + dz * cos) * scale;
+      const dist = Math.hypot(rx, ry);
+      const maxR = radius - 6;
+      const clamped = dist > maxR;
+      if (clamped) {
+        rx = (rx / dist) * maxR;
+        ry = (ry / dist) * maxR;
+      }
+      const mx = half + rx, my = half + ry;
+      c.lineWidth = 2;
+      c.strokeStyle = '#14121c';
+      if (m.kind === 'nest') {
+        c.beginPath();
+        c.fillStyle = '#3fbf5a';
+        c.arc(mx, my, clamped ? 6 : 7, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        c.beginPath();
+        c.fillStyle = '#14121c';
+        c.arc(mx, my, 2.5, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        const s = clamped ? 4 : 5;
+        c.beginPath();
+        c.fillStyle = '#ffcf40';
+        c.moveTo(mx - s, my + s * 0.8);
+        c.lineTo(mx + s, my + s * 0.8);
+        c.lineTo(mx + s, my - s * 0.8);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+    }
+
+    // player arrow at center
+    c.save();
+    c.translate(half, half);
+    c.rotate(camYaw + Math.PI - ratYaw);
+    c.fillStyle = '#ff5a6a';
+    c.strokeStyle = '#14121c';
+    c.lineWidth = 2.5;
+    c.beginPath();
+    c.moveTo(0, -10);
+    c.lineTo(7, 7);
+    c.lineTo(0, 3);
+    c.lineTo(-7, 7);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.restore();
+
+    // orbiting North badge on the rim
+    const nx = half + Math.sin(camYaw) * (radius + 1);
+    const ny = half - Math.cos(camYaw) * (radius + 1);
+    c.beginPath();
+    c.fillStyle = '#14121c';
+    c.arc(nx, ny, 10, 0, Math.PI * 2);
+    c.fill();
+    c.lineWidth = 2;
+    c.strokeStyle = '#efe6d2';
+    c.stroke();
+    c.fillStyle = '#ff5a6a';
+    c.font = 'bold 12px ui-monospace, Menlo, monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('N', nx, ny + 0.5);
+  }
 }

@@ -429,38 +429,9 @@ let stepT = 0;
 let lastFuel = '', lastCloak = '', lastCloakState = '', lastClock = '', lastWx = '';
 let wasCloaked = false;
 
-// ---- compass strip + street name ----
-// north is -z, east is +x; the camera looks along (-sin yaw, -cos yaw), so the compass bearing is -yaw
-const COMPASS_SPAN = 100; // degrees visible across the strip
-const compassMarks: { el: HTMLSpanElement; deg: number }[] = [];
-{
-  const strip = $('cstrip');
-  const names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
-  for (let d = 0; d < 360; d += 15) {
-    const el = document.createElement('span');
-    const name = names[d];
-    el.textContent = name ?? '|';
-    el.className = name ? (name.length === 1 ? `card${d === 0 ? ' n' : ''}` : '') : 'tick';
-    strip.appendChild(el);
-    compassMarks.push({ el, deg: d });
-  }
-}
-let lastBearing = -999;
-function drawCompass(yaw: number): void {
-  const bearing = (((-yaw * 180) / Math.PI) % 360 + 360) % 360;
-  if (Math.abs(bearing - lastBearing) < 0.4) return;
-  lastBearing = bearing;
-  for (const m of compassMarks) {
-    let off = m.deg - bearing;
-    if (off > 180) off -= 360;
-    else if (off < -180) off += 360;
-    if (Math.abs(off) > COMPASS_SPAN / 2 + 8) m.el.style.display = 'none';
-    else {
-      m.el.style.display = '';
-      m.el.style.left = `${50 + (off / COMPASS_SPAN) * 100}%`;
-    }
-  }
-}
+// ---- GTA-style minimap + street name ----
+const minimapEl = $('minimap') as HTMLCanvasElement;
+if (!mapView) minimapEl.style.display = 'none';
 const STREET_ABBR: [RegExp, string][] = [
   [/^North /, 'N '], [/^South /, 'S '], [/^East /, 'E '], [/^West /, 'W '],
   [/ Avenue$/, ' Ave'], [/ Street$/, ' St'], [/ Boulevard$/, ' Blvd'], [/ Place$/, ' Pl'], [/ Terrace$/, ' Ter'], [/ Drive$/, ' Dr'],
@@ -672,7 +643,7 @@ function frame(now: number) {
   world.beacon.scale.set(pulse, 1, pulse);
 
   // ---- HUD ----
-  drawCompass(camYaw);
+  mapView?.drawMinimap(minimapEl, rat.pos.x, rat.pos.z, camYaw, rat.yaw, mapMarks());
   updateStreet(realDt);
   // (only touch the DOM when a value actually changes: style writes every frame cost layout time)
   const fuel = `${Math.round((rat.fuel / MAX_FUEL) * 100)}%`;
