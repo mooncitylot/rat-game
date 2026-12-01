@@ -9,12 +9,13 @@ type Rect = [number, number, number, number]; // x0, z0, x1, z1
 type Side = 'n' | 's' | 'e' | 'w';
 
 export interface StoreSpec {
-  kind: 'grocery' | 'gas';
+  kind: 'grocery' | 'gas' | 'strip_mall';
   name: string;
   rect: Rect; // the building
   door: Side; // the wall with the entrance
   lot: Rect; // paved ground round it
-  stalls?: Rect; // grocery: the parking rows
+  stalls?: Rect; // grocery / strip_mall: the parking rows
+  units?: string[]; // strip_mall: individual shop names
   canopy?: Rect; // gas: the canopy over the pumps
   islands?: Rect[];
   pumps?: P2[];
@@ -1928,10 +1929,267 @@ function steps(k: Kit, ctx: StoreCtx, frontZ: number, doorX: number, doorW: numb
   for (let i = 1; i <= n; i++) k.box(doorW + 1.2, 0.2, 0.55, doorX, -(rise * i) / (n + 1) - 0.2, frontZ + 0.1 + i * 0.55 - 0.27, 0xc4c0b4);
 }
 
+/** Strip mall: connected row of explorable retail units under a covered colonnade, with rear alley service doors & dumpsters and a full striped parking lot. */
+function buildStripMall(st: StoreSpec, ctx: StoreCtx, out: StoresBuilt): void {
+  const [x0, z0, x1, z1] = st.rect;
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const W = x1 - x0, D = z1 - z0, H = 4.6, T = 0.35;
+  const base = Math.max(ctx.lotAt(x0, z0), ctx.lotAt(x1, z0), ctx.lotAt(x0, z1), ctx.lotAt(x1, z1)) + 0.08;
+  const k = new Kit(cx, cz, base, YAW[st.door], ctx);
+  const g = ctx.gradient;
+  const units = st.units && st.units.length > 0 ? st.units : [st.name];
+  const unitW = W / units.length;
+  const lotY = (lx: number, lz: number) => {
+    const [wx, , wz] = k.at(lx, 0, lz);
+    return ctx.lotAt(wx, wz) - base;
+  };
+
+  // floor skirt (deep enough to never float on sloped terrain) + tiled commercial floor + roof slab
+  k.box(W, 0.9, D, 0, -0.9, 0, 0xc8c2b6, 'ground');
+  k.floor(toonMap(g, floorTex('gas')), W - 2 * T, D - 2 * T, 0, 0.012, 0, 2.4);
+  k.box(W + 0.4, 0.32, D + 0.4, 0, H, 0, 0x5c6068); // roof slab
+
+  // parapet cornice around roofline + rooftop HVAC units
+  k.box(W + 0.6, 0.95, 0.4, 0, H + 0.32, D / 2 + 0.1, 0xd8cbb8);
+  k.box(W + 0.6, 0.2, 0.55, 0, H + 1.27, D / 2 + 0.12, 0x7b7265);
+  k.box(W + 0.6, 0.65, 0.35, 0, H + 0.32, -D / 2 - 0.05, 0xc7bba8);
+  k.box(0.35, 0.65, D + 0.4, -W / 2 - 0.1, H + 0.32, 0, 0xc7bba8);
+  k.box(0.35, 0.65, D + 0.4, W / 2 + 0.1, H + 0.32, 0, 0xc7bba8);
+  for (let i = 0; i < units.length; i++) {
+    const rx = -W / 2 + (i + 0.5) * unitW;
+    // rooftop HVAC condenser box
+    k.box(2.2, 1.05, 1.8, rx, H + 0.32, -1.2, 0x9aa2aa);
+    k.box(1.9, 0.12, 1.5, rx, H + 1.37, -1.2, 0x454b52, 'none');
+  }
+
+  // exterior side & back walls with lower brick wainscot
+  k.box(W, H, T, 0, 0, -D / 2 + T / 2, 0xcfc4b2);
+  k.box(T, H, D, -W / 2 + T / 2, 0, 0, 0xd6cbb8);
+  k.box(T, H, D, W / 2 - T / 2, 0, 0, 0xd6cbb8);
+  k.box(T + 0.08, 1.05, D + 0.08, -W / 2 + T / 2, 0, 0, 0x8d5242, 'none');
+  k.box(T + 0.08, 1.05, D + 0.08, W / 2 - T / 2, 0, 0, 0x8d5242, 'none');
+
+  // covered front walkway colonnade: deep concrete sidewalk skirt, curb, soffit ceiling, tall fascia valance & columns
+  const canopyD = 2.9;
+  k.box(W + 1.2, 0.9, canopyD + 0.55, 0, -0.9, D / 2 + canopyD / 2 + 0.1, 0xd8d4ca, 'ground'); // front concrete sidewalk
+  k.box(W + 1.2, 0.92, 0.18, 0, -0.9, D / 2 + canopyD + 0.34, 0xbab5aa, 'ground'); // curb lip
+  k.box(W + 0.6, 0.28, canopyD, 0, 3.25, D / 2 + canopyD / 2, 0xe4dfd5, 'float'); // walkway soffit
+  // tall architectural fascia valance (y = 3.25 .. 4.95) so storefront signs sit flush on a solid band
+  k.box(W + 0.8, 1.7, 0.34, 0, 3.25, D / 2 + canopyD - 0.04, 0xd9cdb9, 'float');
+  k.box(W + 0.96, 0.18, 0.52, 0, 4.95, D / 2 + canopyD - 0.04, 0x454c54, 'float'); // dark metal fascia cap
+  k.box(W + 0.92, 0.12, 0.44, 0, 3.2, D / 2 + canopyD - 0.04, 0x5c5750, 'float'); // lower drip trim
+  for (let i = 0; i <= units.length; i++) {
+    const px = -W / 2 + i * unitW;
+    k.box(0.42, 3.25, 0.42, px, 0, D / 2 + canopyD - 0.25, 0xdfd5c5);
+    k.box(0.56, 0.9, 0.56, px, 0, D / 2 + canopyD - 0.25, 0x8d5242); // brick column plinth
+    k.box(0.62, 0.12, 0.62, px, 0.9, D / 2 + canopyD - 0.25, 0xc8c0b4, 'none'); // stone cap
+    k.box(0.52, 0.16, 0.52, px, 3.09, D / 2 + canopyD - 0.25, 0xc8c0b4, 'none'); // column capital
+  }
+
+  const signColors: [string, string][] = [
+    ['#b91c1c', '#ffffff'],
+    ['#1e40af', '#fef08a'],
+    ['#166534', '#ffffff'],
+    ['#6b21a8', '#fde68a'],
+    ['#b45309', '#ffffff'],
+  ];
+
+  // build each retail unit: storefront, backlit sign, sliding doors, interior partitions & furnishings, rear service door
+  for (let i = 0; i < units.length; i++) {
+    const uName = units[i];
+    const ux0 = -W / 2 + i * unitW;
+    const ux1 = ux0 + unitW;
+    const ucx = (ux0 + ux1) / 2;
+
+    // interior partition wall between units
+    if (i > 0) k.box(0.24, H, D - T * 2, ux0, 0, 0, 0xe8e4dc);
+
+    // storefront wall with 2.2m sliding doorway, aluminum mullions & glass display windows
+    const doorW = 2.2;
+    const sideW = Math.max(0.8, (unitW - doorW) / 2);
+    k.box(unitW, H - 2.6, T, ucx, 2.6, D / 2 - T / 2, 0xe2d6c3); // header above door & windows
+    k.box(unitW, 0.12, T + 0.08, ucx, 2.55, D / 2 - T / 2, 0x3b4048, 'none'); // aluminum transom bar
+    for (const side of [-1, 1]) {
+      const wx = ucx + side * (doorW / 2 + sideW / 2);
+      k.box(sideW, 0.85, T, wx, 0, D / 2 - T / 2, 0x8d5242); // brick kneewall
+      k.box(sideW + 0.04, 0.1, T + 0.1, wx, 0.85, D / 2 - T / 2, 0xc8c0b4, 'none'); // stone window sill
+      k.pane(sideW - 0.18, 1.62, wx, 0.94, D / 2 - T / 2, 0);
+      // vertical aluminum mullions framing doorway & window center
+      k.box(0.08, 2.55, T + 0.06, ucx + side * (doorW / 2), 0, D / 2 - T / 2, 0x3b4048, 'none');
+      if (sideW > 2.2) k.box(0.06, 1.66, T + 0.04, wx, 0.92, D / 2 - T / 2, 0x3b4048, 'none');
+    }
+    // automatic sliding glass doors & steps up from parking lot to front sidewalk curb
+    k.slider(ucx, D / 2 - T / 2, doorW, 2.55);
+    steps(k, ctx, D / 2 + canopyD + 0.38, ucx, doorW, base);
+
+    // storefront backlit sign mounted flush on the fascia valance (y = 3.50 .. 4.70)
+    const signW = Math.min(unitW - 1.4, 7.8);
+    const [bg, fg] = signColors[i % signColors.length];
+    const signTex = canvasTex(`strip_sign_${uName}`, 512, 128, (c) => {
+      c.fillStyle = bg;
+      c.fillRect(0, 0, 512, 128);
+      c.strokeStyle = fg;
+      c.lineWidth = 6;
+      c.strokeRect(8, 8, 496, 112);
+      c.fillStyle = fg;
+      c.font = 'bold 48px system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(uName.toUpperCase(), 256, 66, 468);
+    });
+    k.box(signW + 0.2, 1.3, 0.18, ucx, 3.45, D / 2 + canopyD + 0.12, 0x262a30, 'none'); // sign cabinet
+    k.quad(toonMap(g, signTex), signW, 1.18, ucx, 3.51, D / 2 + canopyD + 0.22, 0);
+
+    // recessed canopy downlight under walkway + interior fluorescent ceiling strips
+    k.glowBox(0.55, 0.04, 0.55, ucx, 3.23, D / 2 + canopyD / 2);
+    k.light(unitW * 0.55, 0.36, ucx, H - 0.08, -1.6);
+    k.light(unitW * 0.55, 0.36, ucx, H - 0.08, 2.2);
+
+    // interior furnishings tailored to the shop name
+    const lower = uName.toLowerCase();
+    if (/wok|pizza|cafe|diner/.test(lower)) {
+      // service counter with register, menu board on back wall & dining tables with chairs
+      k.box(unitW * 0.68, 1.05, 0.9, ucx, 0, -D / 2 + 3.4, 0x8c5a3c);
+      k.box(unitW * 0.72, 0.08, 1.04, ucx, 1.05, -D / 2 + 3.4, 0xe8e2d5, 'none');
+      k.box(0.55, 0.36, 0.45, ucx + unitW * 0.18, 1.13, -D / 2 + 3.4, 0x2e333b, 'none'); // POS register
+      const menuTex = canvasTex(`menu_${uName}`, 256, 128, (c) => {
+        c.fillStyle = '#23272e';
+        c.fillRect(0, 0, 256, 128);
+        c.fillStyle = '#fde047';
+        c.font = 'bold 26px system-ui, sans-serif';
+        c.fillText('MENU', 16, 32);
+        c.fillStyle = '#e5e7eb';
+        c.font = '16px system-ui, sans-serif';
+        c.fillText('COMBO #1 ....... $8.99', 16, 62);
+        c.fillText('SPECIAL ........ $11.50', 16, 86);
+        c.fillText('DRINKS / SIDES . $2.50', 16, 110);
+      });
+      k.quad(toonMap(g, menuTex), Math.min(unitW * 0.55, 4.2), 1.4, ucx, 2.3, -D / 2 + T + 0.04, 0);
+      for (const tx of [-unitW * 0.22, unitW * 0.22]) {
+        k.box(1.15, 0.08, 1.15, ucx + tx, 0.72, 1.6, 0xb68152); // tabletop
+        k.box(0.14, 0.72, 0.14, ucx + tx, 0, 1.6, 0x3a3e45); // pedestal leg
+        for (const sz of [-0.75, 0.75]) {
+          k.box(0.46, 0.45, 0.46, ucx + tx, 0, 1.6 + sz, 0x8f342d); // booth/chair seat
+        }
+      }
+    } else if (/nails|cuts|clean/.test(lower)) {
+      // reception desk, waiting bench, and salon stations or garment racks
+      k.box(2.4, 1.0, 0.75, ucx - unitW * 0.2, 0, 2.4, 0xd8cfc2);
+      k.box(2.5, 0.08, 0.85, ucx - unitW * 0.2, 1.0, 2.4, 0x5c4b3c, 'none');
+      k.box(2.0, 0.44, 0.52, ucx + unitW * 0.22, 0, 3.2, 0x4b5c6b); // waiting sofa
+      if (/clean/.test(lower)) {
+        // hanging garment racks with colorful shirts
+        const rackCols = [0xd9534f, 0x428bca, 0xf0ad4e, 0x5cb85c, 0x9b59b6];
+        for (let r = 0; r < 2; r++) {
+          const rz = -D / 2 + 2.2 + r * 2.2;
+          k.box(unitW * 0.65, 0.06, 0.06, ucx, 1.85, rz, 0x889098, 'none');
+          for (let c = 0; c < 5; c++) {
+            const gx = ux0 + 2.0 + c * ((unitW - 4.0) / 4.2);
+            k.box(0.55, 0.95, 0.35, gx, 0.85, rz, rackCols[(c + r) % rackCols.length]);
+          }
+        }
+      } else {
+        for (let s = 0; s < 3; s++) {
+          const sx = ux0 + 2.0 + s * ((unitW - 4.0) / 2.2);
+          k.box(1.1, 0.82, 0.65, sx, 0, -D / 2 + 2.8, 0x5d6b7a); // station counter
+          k.box(0.95, 1.25, 0.06, sx, 1.05, -D / 2 + T + 0.08, 0xa8c8dc, 'none'); // wall mirror
+          k.box(0.55, 0.52, 0.55, sx, 0, -D / 2 + 4.1, 0x2c3038); // styling chair
+        }
+      }
+    } else {
+      // retail shelves (gondolas) + checkout counter + register
+      k.box(2.4, 0.95, 0.82, ucx - unitW * 0.22, 0, 2.8, 0x525a66);
+      k.box(0.52, 0.34, 0.42, ucx - unitW * 0.22, 0.95, 2.8, 0x22262c, 'none');
+      if (unitW > 9) {
+        gondola(k, g, ucx - 1.8, -D / 2 + 2.2, 1.2, 1.55, 'snacks', 'drinks', ['candy', 'cereal'], ctx.rand, { sale: true });
+        gondola(k, g, ucx + 2.2, -D / 2 + 2.2, 1.2, 1.55, 'groceries', 'household', ['canned', 'snacks'], ctx.rand);
+      } else {
+        gondola(k, g, ucx, -D / 2 + 2.2, 1.2, 1.55, 'snacks', 'groceries', ['drinks', 'candy'], ctx.rand, { sale: true });
+      }
+    }
+
+    // colonnade furniture: grounded bench with legs + planter box or trash bin
+    if (i % 2 === 0) {
+      const bx = ucx + unitW * 0.28, bz = D / 2 + 1.15;
+      k.box(1.9, 0.1, 0.48, bx, 0.44, bz, 0x7c5438); // seat
+      k.box(1.9, 0.38, 0.09, bx, 0.58, bz - 0.2, 0x7c5438, 'none'); // backrest
+      for (const lx of [-0.78, 0.78]) {
+        k.box(0.1, 0.44, 0.44, bx + lx, 0, bz, 0x2e3238); // steel legs
+        k.box(0.08, 0.22, 0.44, bx + lx, 0.44, bz, 0x2e3238, 'none'); // armrests
+      }
+    } else {
+      // brick planter with green shrub + trash bin
+      const px = ucx + unitW * 0.28, pz = D / 2 + 1.2;
+      k.box(1.05, 0.55, 1.05, px, 0, pz, 0x8d5242);
+      k.box(0.88, 0.65, 0.88, px, 0.55, pz, 0x4b7d42);
+      k.cyl(0.28, 0.82, ucx - unitW * 0.3, 0, D / 2 + canopyD - 0.55, 0x3b4048, 'y');
+    }
+
+    // rear alley service door with metal frame, hood canopy, utility box & grounded dumpster
+    k.box(1.22, 2.24, 0.12, ucx, 0, -D / 2 - 0.04, 0x3a4048, 'none');
+    k.box(1.06, 2.12, 0.14, ucx, 0, -D / 2 - 0.05, 0x626b75, 'none');
+    k.box(1.5, 0.14, 0.65, ucx, 2.3, -D / 2 - 0.32, 0x454c54, 'none'); // rear rain hood
+    if (i % 2 === 1) {
+      const dx = ucx + 2.2, dz = -D / 2 - 1.8;
+      dumpster(k, dx, lotY(dx, dz), dz, true, i % 4 === 1 ? 0x2f6b4a : 0x35506b, out);
+      const [bx, , bz] = k.at(ucx - 1.6, 0, -D / 2 - 1.2);
+      out.props.push({ id: 'cardboard_box_01', x: bx, z: bz, rot: i * 0.8, scale: 1.25 });
+    }
+
+    // cheese pickup inside alternate shops
+    if (i % 2 === 0) {
+      const [chx, chy, chz] = k.at(ucx, 1.25, -D / 2 + 3.4);
+      out.cheese.push([chx, chy, chz]);
+    }
+  }
+
+  // parking lot: painted stalls, parked cars, lot lamps & street-side plaza monument sign
+  if (st.stalls) {
+    parking(st.stalls, ctx, ctx.gradient, out.cars);
+    const [sx0, sz0, sx1, sz1] = st.stalls;
+    const mz = (sz0 + sz1) / 2;
+    for (let x = sx0 + 12; x < sx1 - 6; x += 24) out.lamps.push({ x, z: mz, yaw: 0 });
+    // brick-base plaza monument sign facing the boulevard
+    const world = new Kit(0, 0, 0, 0, ctx);
+    const mx = (sx0 + sx1) / 2, mzSign = sz1 + 2.4;
+    const my = ctx.lotAt(mx, mzSign);
+    world.box(5.4, 1.1, 0.75, mx, my, mzSign, 0x8d5242); // brick base
+    world.box(5.1, 2.2, 0.45, mx, my + 1.1, mzSign, 0x262b33); // sign cabinet
+    const monTex = canvasTex(`monument_${st.name}`, 512, 224, (c) => {
+      c.fillStyle = '#1e293b';
+      c.fillRect(0, 0, 512, 224);
+      c.fillStyle = '#b91c1c';
+      c.fillRect(10, 10, 492, 68);
+      c.fillStyle = '#ffffff';
+      c.font = 'bold 40px system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(st.name, 256, 46, 468);
+      c.fillStyle = '#f8fafc';
+      c.font = 'bold 20px system-ui, sans-serif';
+      const rows = units.slice(0, 4);
+      rows.forEach((u, idx) => {
+        const col = idx % 2, row = Math.floor(idx / 2);
+        c.fillStyle = '#e2e8f0';
+        c.fillRect(18 + col * 244, 92 + row * 60, 232, 48);
+        c.fillStyle = '#0f172a';
+        c.fillText(u.toUpperCase(), 134 + col * 244, 118 + row * 60, 214);
+      });
+    });
+    const monMat = toonMap(g, monTex);
+    world.quad(monMat, 4.9, 2.0, mx, my + 1.2, mzSign + 0.24, 0);
+    world.quad(monMat, 4.9, 2.0, mx, my + 1.2, mzSign - 0.24, Math.PI);
+    world.finish(g);
+  }
+  out.footprints.push([[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+  k.finish(g, out.doors);
+}
+
 export function buildStores(stores: StoreSpec[], ctx: StoreCtx): StoresBuilt {
   const out: StoresBuilt = { cheese: [], footprints: [], cars: [], props: [], lamps: [], doors: [] };
   for (const st of stores) {
     if (st.kind === 'grocery') buildGrocery(st, ctx, out);
+    else if (st.kind === 'strip_mall') buildStripMall(st, ctx, out);
     else buildGas(st, ctx, out);
   }
   // the parked cars: drawn instanced, and solid enough for a rat to climb onto the roof

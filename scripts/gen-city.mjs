@@ -501,23 +501,73 @@ for (let bi = 0; bi < N; bi++) {
   const subXs = [LX[N], ...SUBURB_X]; // [330, 480, 660]
   const subZ = [LZ[0], LZ[2], LZ[3], LZ[5], LZ[N]]; // -330, -110, 0, +270, +380
   const subEWNames = ['Cedar Parkway', 'Hickory Lane', 'Oakridge Boulevard', 'Willow Drive', 'Juniper Way'];
+  const ewW = (r) => (r === 2 ? 14 : SW);
+  const nsW = (i) => (i === 0 ? widthOf(N) : i === 1 ? 14 : SW); // index into subXs
 
-  // E-W suburban roads
+  // E-W suburban roads + sidewalks stopping cleanly at each cross-street's outer sidewalk edge
   for (let r = 0; r < subZ.length; r++) {
     const z = subZ[r];
+    const rw = ewW(r);
+    const swOff = rw / 2 + WALK_W / 2;
     for (let i = 0; i + 1 < subXs.length; i++) {
-      road(r === 2 ? 'secondary' : 'residential', subEWNames[r], r === 2 ? 14 : SW, [P2(subXs[i], z), P2(subXs[i + 1], z)]);
+      road(r === 2 ? 'secondary' : 'residential', subEWNames[r], rw, [P2(subXs[i], z), P2(subXs[i + 1], z)]);
+      const xA = subXs[i] + nsW(i) / 2 + WALK_W;
+      const xB = subXs[i + 1] - nsW(i + 1) / 2 - WALK_W;
+      for (const s of [-1, 1]) {
+        footway([P2(xA, z + s * swOff), P2(xB, z + s * swOff)], WALK_W, 'sidewalk');
+      }
+      // roadside shade trees & occasional benches along Oakridge Blvd
+      if (r === 2) {
+        for (let tx = xA + 18; tx < xB - 14; tx += 28) {
+          benches.push(P2(tx, z + swOff + 1.8));
+          trees.push(P2(tx + 9, z + swOff + 2.4));
+        }
+      }
     }
   }
-  // N-S suburban avenues (crossing the river on bridges)
+  // N-S suburban avenues (crossing the river on bridges) + sidewalks split around cul-de-sac mouths
+  const culCuts = [
+    { x: SUBURB_X[0], side: 1, z: -220, half: 4.25 }, // Maple Court
+    { x: SUBURB_X[1], side: -1, z: -220, half: 4.25 }, // Acorn Circle
+    { x: SUBURB_X[0], side: 1, z: 325, half: 4.25 }, // Birchwood Court
+  ];
   for (let i = 0; i < SUBURB_X.length; i++) {
     const x = SUBURB_X[i];
+    const rw = nsW(i + 1);
+    const swOff = rw / 2 + WALK_W / 2;
     for (let j = 0; j + 1 < subZ.length; j++) {
-      road(i === 0 ? 'secondary' : 'residential', SUBURB_NS_NAMES[i], i === 0 ? 14 : SW, [P2(x, subZ[j]), P2(x, subZ[j + 1])]);
+      road(i === 0 ? 'secondary' : 'residential', SUBURB_NS_NAMES[i], rw, [P2(x, subZ[j]), P2(x, subZ[j + 1])]);
+      const zA = subZ[j] + ewW(j) / 2 + WALK_W;
+      const zB = subZ[j + 1] - ewW(j + 1) / 2 - WALK_W;
+      for (const s of [-1, 1]) {
+        const cut = culCuts.find((c) => c.x === x && c.side === s && c.z > zA && c.z < zB);
+        if (cut) {
+          footway([P2(x + s * swOff, zA), P2(x + s * swOff, cut.z - cut.half - 2.2)], WALK_W, 'sidewalk');
+          footway([P2(x + s * swOff, cut.z + cut.half + 2.2), P2(x + s * swOff, zB)], WALK_W, 'sidewalk');
+          footway([P2(x + s * swOff, cut.z - cut.half), P2(x + s * swOff, cut.z + cut.half)], 2.4, 'crossing', { zb: 0 });
+        } else {
+          footway([P2(x + s * swOff, zA), P2(x + s * swOff, zB)], WALK_W, 'sidewalk');
+        }
+      }
     }
   }
   // traffic signals on Meadowbrook Ave
   for (const z of [LZ[2], LZ[3], LZ[5]]) signals.push(P2(SUBURB_X[0], z));
+
+  // crosswalks at every suburban intersection (kerb-to-kerb along each sidewalk line)
+  for (let i = 1; i < subXs.length; i++) {
+    const x = subXs[i], xHalf = nsW(i) / 2, xWalk = xHalf + WALK_W / 2;
+    for (let r = 0; r < subZ.length; r++) {
+      const z = subZ[r], zHalf = ewW(r) / 2, zWalk = zHalf + WALK_W / 2;
+      const zb = i === 1 || r === 2 ? 1 : 0;
+      // across the N-S road (north & south legs)
+      if (r > 0) footway([P2(x - xHalf, z - zWalk), P2(x + xHalf, z - zWalk)], 2.6, 'crossing', { zb });
+      if (r + 1 < subZ.length) footway([P2(x - xHalf, z + zWalk), P2(x + xHalf, z + zWalk)], 2.6, 'crossing', { zb });
+      // across the E-W road (west & east legs)
+      footway([P2(x - xWalk, z - zHalf), P2(x - xWalk, z + zHalf)], 2.6, 'crossing', { zb });
+      if (i + 1 < subXs.length) footway([P2(x + xWalk, z - zHalf), P2(x + xWalk, z + zHalf)], 2.6, 'crossing', { zb });
+    }
+  }
 
   // ---- Second grocery store: VALLEY MARKET (between Ferry Ave and Meadowbrook Ave, north of Hickory Ln)
   grocery(LX[N] + 16, LZ[1] + 10, SUBURB_X[0] - 16, LZ[2] - 10, 'VALLEY MARKET');
@@ -525,56 +575,94 @@ for (let bi = 0; bi < N; bi++) {
   // ---- Another gas station: MEADOW FUEL (SE corner of Meadowbrook Ave & Oakridge Blvd)
   gasStation(SUBURB_X[0] + 12, LZ[3] + 12, SUBURB_X[1] - 12, LZ[3] + 60, { sx: -1, sz: -1, name: 'MEADOW FUEL' });
 
-  // ---- Two strip malls with parking lots along Oakridge Blvd (z = 0)
-  const addStripMall = (x0, x1, zFront, dir, names) => {
-    // paved parking lot in front
-    const lotZ0 = Math.min(zFront, zFront + dir * 24), lotZ1 = Math.max(zFront, zFront + dir * 24);
-    footway([P2((x0 + x1) / 2, lotZ0), P2((x0 + x1) / 2, lotZ1)], x1 - x0, 'sidewalk');
-    // connected 1-storey retail row behind parking lot
-    const bZ0 = zFront + dir * 24, bZ1 = bZ0 + dir * 16;
-    const zA = Math.min(bZ0, bZ1), zB = Math.max(bZ0, bZ1);
-    const unitW = (x1 - x0) / names.length;
+  // ---- Two strip malls with parking lots, road driveways, rear service alleys & explorable interiors along Oakridge Blvd (z = 0)
+  const addStripMall = (x0, x1, zFront, dir, names, plazaName, leftRoadX, rightRoadX) => {
+    const lotZ0 = Math.min(zFront, zFront + dir * 44), lotZ1 = Math.max(zFront, zFront + dir * 44);
+    const lot = sortRect(x0, lotZ0, x1, lotZ1);
+    reserved.push(lot);
+    const bZ0 = zFront + dir * 26, bZ1 = zFront + dir * 42;
+    const rect = sortRect(x0 + 2, bZ0, x1 - 2, bZ1);
+    const stalls = sortRect(x0 + 6, zFront + dir * 4, x1 - 6, zFront + dir * 21);
+    stores.push({
+      kind: 'strip_mall',
+      name: plazaName,
+      rect,
+      door: dir < 0 ? 's' : 'n',
+      lot,
+      stalls,
+      units: names,
+    });
+    // two asphalt driveway aprons connecting the parking lot directly to Oakridge Blvd (z = 0)
+    for (const dx of [x0 + 18, x1 - 18]) {
+      road('service', '', 7.5, [P2(dx, 0), P2(dx, zFront + dir * 4)]);
+    }
+    // rear service alley behind the strip mall connecting to the N-S streets
+    const alleyZ = zFront + dir * 47;
+    road('alley', '', 5.5, [P2(leftRoadX, alleyZ), P2(rightRoadX, alleyZ)]);
+    // register individual shop names for the HUD/minimap
+    const unitW = (rect[2] - rect[0]) / names.length;
     for (let i = 0; i < names.length; i++) {
-      const ux0 = x0 + i * unitW, ux1 = ux0 + unitW - 0.3;
-      if (addBuilding('retail', 1, ux0, zA, ux1, zB, names[i])) {
-        shops.push({ p: P2((ux0 + ux1) / 2, bZ0 - dir * 1.2), name: names[i], kind: 'retail' });
-      }
+      const ux = rect[0] + (i + 0.5) * unitW;
+      shops.push({ p: P2(ux, bZ0 - dir * 1.2), name: names[i], kind: 'retail' });
     }
   };
-  addStripMall(LX[N] + 18, SUBURB_X[0] - 18, LZ[3] - 10, -1, ['Suburbia Nails', 'Lucky Wok', 'Oakridge Liquor', 'Rat Shack', 'Dry Clean']);
-  addStripMall(SUBURB_X[0] + 62, SUBURB_X[1] - 18, LZ[3] - 10, -1, ['Dollar Cheese', 'Quick Cuts', 'Pizza Barn', 'Pet Supply']);
+  addStripMall(
+    LX[N] + 18, SUBURB_X[0] - 18, LZ[3] - 10, -1,
+    ['Suburbia Nails', 'Lucky Wok', 'Oakridge Liquor', 'Rat Shack', 'Dry Clean'],
+    'OAKRIDGE PLAZA', LX[N], SUBURB_X[0],
+  );
+  addStripMall(
+    SUBURB_X[0] + 54, SUBURB_X[1] - 18, LZ[3] - 10, -1,
+    ['Dollar Cheese', 'Quick Cuts', 'Pizza Barn', 'Pet Supply'],
+    'MEADOWBROOK STRIP', SUBURB_X[0], SUBURB_X[1],
+  );
 
-  // ---- Suburban cul-de-sacs: dead-end street + circular turnaround + detached homes around the bulb
+  // ---- Suburban cul-de-sacs: dead-end street + circular turnaround + sidewalks + driveways + detached homes
   const addCulDeSac = (startX, startZ, dx, dz, len, name) => {
     const endX = startX + dx * len, endZ = startZ + dz * len;
     road('residential', name, 8.5, [P2(startX, startZ), P2(endX, endZ)]);
-    // circular turnaround bulb (12-gon loop)
+    const px = -dz, pz = dx;
+    // sidewalks along both sides of the cul-de-sac stem
+    for (const s of [-1, 1]) {
+      const swOff = 4.25 + 1.3;
+      footway(
+        [P2(startX + dx * 8 + px * s * swOff, startZ + dz * 8 + pz * s * swOff),
+         P2(startX + dx * (len - 10) + px * s * swOff, startZ + dz * (len - 10) + pz * s * swOff)],
+        2.2,
+        'sidewalk',
+      );
+    }
+    // circular turnaround bulb (12-gon loop) + outer sidewalk ring
     const R = 11;
     const bulb = [];
+    const bulbWalk = [];
     for (let k = 0; k <= 12; k++) {
       const a = (k / 12) * Math.PI * 2;
       bulb.push(P2(endX + Math.cos(a) * R, endZ + Math.sin(a) * R));
+      bulbWalk.push(P2(endX + Math.cos(a) * (R + 4.9), endZ + Math.sin(a) * (R + 4.9)));
     }
     road('residential', name, 7.5, bulb);
+    footway(bulbWalk, 2.0, 'sidewalk');
     // detached suburban houses ringing the bulb
     const baseAngle = Math.atan2(dz, dx);
     for (const off of [-1.85, -1.1, -0.38, 0.38, 1.1, 1.85]) {
       const a = baseAngle + off;
       const hx = endX + Math.cos(a) * (R + 14);
       const hz = endZ + Math.sin(a) * (R + 14);
-      addBuilding('yes', rand() < 0.65 ? 2 : 1, hx - 6.5, hz - 5.5, hx + 6.5, hz + 5.5);
+      addBuilding('house', rand() < 0.65 ? 2 : 1, hx - 6.5, hz - 5.5, hx + 6.5, hz + 5.5);
       trees.push(P2(hx + Math.cos(a) * 9, hz + Math.sin(a) * 9));
     }
     // houses lining both sides of the stem
-    const px = -dz, pz = dx;
     for (let t = 22; t < len - 14; t += 20) {
       for (const s of [-1, 1]) {
         const hx = startX + dx * t + px * s * 16;
         const hz = startZ + dz * t + pz * s * 16;
-        addBuilding('yes', 2, hx - 6, hz - 5.5, hx + 6, hz + 5.5);
+        addBuilding('house', 2, hx - 6, hz - 5.5, hx + 6, hz + 5.5);
         trees.push(P2(hx - px * s * 8, hz - pz * s * 8));
       }
     }
+    // neighborhood bench at cul-de-sac entrance
+    benches.push(P2(startX + dx * 12 + px * 7.2, startZ + dz * 12 + pz * 7.2));
   };
 
   // 4 cul-de-sacs in the NE and SE suburban residential pockets
@@ -583,9 +671,20 @@ for (let bi = 0; bi < N; bi++) {
   addCulDeSac(SUBURB_X[0], 325, 1, 0, 72, 'Birchwood Court');
   addCulDeSac(LX[N] + 150, 380, 0, -1, 52, 'Clover Place');
 
-  // Lawn greenbelt along the suburban riverbanks
-  parks.push({ k: 'lawn', p: rect(LX[N] + 14, LZ[3] + 55, SUBURB_X[0] - 14, 150) });
-  parks.push({ k: 'lawn', p: rect(SUBURB_X[0] + 60, LZ[3] + 55, SUBURB_X[1] - 14, 150) });
+  // Lawn greenbelt along the suburban riverbanks + walking paths, benches & shade trees
+  const subLawns = [
+    [LX[N] + 14, LZ[3] + 55, SUBURB_X[0] - 14, 150],
+    [SUBURB_X[0] + 60, LZ[3] + 55, SUBURB_X[1] - 14, 150],
+  ];
+  for (const [lx0, lz0, lx1, lz1] of subLawns) {
+    parks.push({ k: 'lawn', p: rect(lx0, lz0, lx1, lz1) });
+    const midZ = (lz0 + lz1) / 2;
+    footway([P2(lx0 + 6, midZ), P2(lx1 - 6, midZ)], 2.4, 'path');
+    for (let x = lx0 + 16; x < lx1 - 12; x += 24) {
+      benches.push(P2(x, midZ - 2.6));
+      trees.push(P2(x + 8, lz0 + 10), P2(x + 4, lz1 - 12));
+    }
+  }
 }
 
 // ---- crosswalks: kerb to kerb at every junction leg, with a short apron from the sidewalk corner to the kerb

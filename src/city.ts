@@ -124,6 +124,89 @@ function slabTexture(): THREE.Texture {
   return tex;
 }
 
+/** Horizontal clapboard siding texture (white base so material color tints it). */
+function sidingTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#f8f8f6';
+  ctx.fillRect(0, 0, size, size);
+  const plankH = 16;
+  for (let y = 0; y < size; y += plankH) {
+    // subtle top-to-bottom shading per clapboard plank
+    const grad = ctx.createLinearGradient(0, y, 0, y + plankH);
+    grad.addColorStop(0, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(0.82, 'rgba(0,0,0,0.03)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.22)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, y, size, plankH);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(0, y + plankH - 1, size, 1);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Staggered asphalt roof shingle texture (grayscale base so material color tints it). */
+function shingleTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#dcdcdc';
+  ctx.fillRect(0, 0, size, size);
+  const rowH = 16, colW = 32;
+  const r = rng(42);
+  for (let row = 0; row < size / rowH; row++) {
+    const y = row * rowH;
+    const off = (row % 2) * (colW / 2);
+    for (let x = -colW; x < size + colW; x += colW) {
+      const shade = 205 + Math.floor(r() * 35);
+      ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+      ctx.fillRect(x + off + 1, y + 1, colW - 2, rowH - 2);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(0, y + rowH - 2, size, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Running-bond brick texture for chimneys and masonry accents. */
+function brickTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#d4cec4'; // mortar
+  ctx.fillRect(0, 0, size, size);
+  const bh = 16, bw = 32;
+  const r = rng(99);
+  for (let row = 0; row < size / bh; row++) {
+    const y = row * bh;
+    const off = (row % 2) * (bw / 2);
+    for (let x = -bw; x < size + bw; x += bw) {
+      const v = 215 + Math.floor(r() * 30);
+      ctx.fillStyle = `rgb(${v},${Math.floor(v * 0.94)},${Math.floor(v * 0.9)})`;
+      ctx.fillRect(x + off + 1, y + 1, bw - 2, bh - 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function rng(seed: number) {
   return () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -462,6 +545,9 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   /** true if (x, z) is within `m` of the edge of the baked area */
   const nearEdge = (x: number, z: number, m: number) => x < B.x0 + m || x > B.x1 - m || z < B.z0 + m || z > B.z1 - m;
   const toon = (c: number, map?: THREE.Texture) => new THREE.MeshToonMaterial({ color: c, gradientMap: gradient, map: map ?? null });
+  const sidingTex = sidingTexture();
+  const shingleTex = shingleTexture();
+  const brickTex = brickTexture();
   const shadowed = <T extends THREE.Mesh>(m: T, cast = false): T => {
     m.castShadow = cast;
     m.receiveShadow = true;
@@ -749,7 +835,7 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     const forecourt = toon(0xffffff, forecourtTex());
     for (const st of data.stores ?? []) {
       const [x0, z0, x1, z1] = st.lot;
-      const gas = st.kind !== 'grocery';
+      const gas = st.kind === 'gas';
       group.add(shadowed(new THREE.Mesh(flatPoly([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], terrain, LOT_RISE + 0.005, gas ? 8 : 5), gas ? forecourt : roadMat)));
     }
   }
@@ -943,6 +1029,416 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       return;
     }
 
+    // single-family homes: farmhouses and suburban subdivision houses
+    if (b.t === 'farmhouse' || b.t === 'house') {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const [x, z] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+      const bw = x1 - x0, bd = z1 - z0;
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      const isFarm = b.t === 'farmhouse';
+      const stories = isFarm ? 2 : (b.l === 1 ? 1 : 2);
+      const wallH = stories === 1 ? 3.2 : 5.6;
+      const peakH = stories === 1 ? 2.2 : 2.8;
+
+      // orient house front (+Z in local space) toward the nearest drivable road
+      let nearX = cx, nearZ = cz + 10, nearHalf = 4.25, bestD2 = Infinity;
+      for (const r of data.roads) {
+        if (!DRIVABLE.has(r.k) || r.k === 'alley') continue;
+        for (let i = 0; i + 1 < r.p.length; i++) {
+          const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1];
+          const dx = bx - ax, dz = bz - az;
+          const l2 = dx * dx + dz * dz || 1;
+          const t = Math.max(0, Math.min(1, ((cx - ax) * dx + (cz - az) * dz) / l2));
+          const px = ax + dx * t, pz = az + dz * t;
+          const d2 = (px - cx) ** 2 + (pz - cz) ** 2;
+          if (d2 < bestD2) { bestD2 = d2; nearX = px; nearZ = pz; nearHalf = r.w / 2; }
+        }
+      }
+      const yaw = Math.round(Math.atan2(nearX - cx, nearZ - cz) / (Math.PI / 2)) * (Math.PI / 2);
+      const fwdDist = Math.abs((nearX - cx) * Math.sin(yaw) + (nearZ - cz) * Math.cos(yaw));
+      const swapped = Math.abs(Math.sin(yaw)) > 0.5;
+      const lw = swapped ? bd : bw;
+      const ld = swapped ? bw : bd;
+      const roadEdgeZ = Math.max(ld / 2 + 4.0, Math.min(ld / 2 + 16, fwdDist - nearHalf + 0.5));
+      const houseGroup = new THREE.Group();
+      houseGroup.position.set(cx, baseY, cz);
+      houseGroup.rotation.y = yaw;
+      group.add(houseGroup);
+
+      const hr = rng(bi * 2654435761 + 17);
+      const housePalette = [
+        0xf3e8d2, // warm cream
+        0xc7d9c0, // sage green
+        0xb9cfe2, // slate blue
+        0xf2dc9b, // butter yellow
+        0xd9a896, // muted terracotta
+        0xc9d6d8, // dusty coastal blue
+        0xe5cfb8, // warm sand
+        0xd2d4d8, // soft dove gray
+        0xd8c8dc, // pale lavender-gray
+        0xc8b59b, // cedar tan
+        0xe8c4b8, // blush stucco
+        0xadc6b8, // eucalyptus
+      ];
+      const farmPalette = [0xf5efe4, 0xefe7cf, 0xd8e2d2, 0xe4ddd0, 0xd5dfe6];
+      const roofPalette = [0x3d424b, 0x4b403a, 0x363b42, 0x524b47, 0x2f383d, 0x5a3e36];
+      const doorPalette = [0x8c2f2b, 0x2f4e6d, 0x3b5d47, 0x5c3c2e, 0x9c6b2f, 0x3b3f4a];
+      const wallColor = isFarm
+        ? farmPalette[Math.floor(hr() * farmPalette.length)]
+        : housePalette[Math.floor(hr() * housePalette.length)];
+      const roofColor = roofPalette[Math.floor(hr() * roofPalette.length)];
+      const doorColor = doorPalette[Math.floor(hr() * doorPalette.length)];
+
+      const wallMat = toon(wallColor, sidingTex);
+      const roofMat = toon(roofColor, shingleTex);
+      const trimMat = toon(0xf7f4eb);
+      const glassMat = toon(0x7fa6c2);
+      const doorMat = toon(doorColor);
+      const porchMat = toon(0xb8a996);
+      const brickMat = toon(0x9a4b3c, brickTex);
+      const foundMat = toon(0x8e8b84);
+      const bushMat = toon(0x4a7b40);
+      const warmLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b8 });
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const localGroundY = (lx: number, lz: number) => {
+        const wx = cx + lx * cosY + lz * sinY;
+        const wz = cz - lx * sinY + lz * cosY;
+        return terrain.at(wx, wz) - baseY;
+      };
+
+      // deep foundation plinth (extends below grade so it never floats on sloped terrain)
+      const plinth = shadowed(new THREE.Mesh(new THREE.BoxGeometry(lw + 0.2, 1.0, ld + 0.2), foundMat), true);
+      plinth.position.set(0, -0.14, 0);
+      houseGroup.add(plinth);
+
+      // main house body
+      const body = shadowed(new THREE.Mesh(new THREE.BoxGeometry(lw, wallH, ld), wallMat), true);
+      body.position.set(0, wallH / 2 + 0.3, 0);
+      houseGroup.add(body);
+
+      // matching siding gable end triangles (front & back attic walls)
+      const gableShape = new THREE.Shape();
+      gableShape.moveTo(-lw / 2, 0);
+      gableShape.lineTo(0, peakH);
+      gableShape.lineTo(lw / 2, 0);
+      gableShape.closePath();
+      const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: ld, bevelEnabled: false });
+      gableGeo.translate(0, 0, -ld / 2);
+      const gableWall = shadowed(new THREE.Mesh(gableGeo, wallMat), true);
+      gableWall.position.set(0, wallH + 0.3, 0);
+      houseGroup.add(gableWall);
+
+      // two pitched overhanging roof planes + white rake fascia trim + ridge cap
+      const halfSpan = lw / 2 + 0.6;
+      const slopeLen = Math.hypot(halfSpan, peakH + 0.25);
+      const slopeAngle = Math.atan2(peakH + 0.25, halfSpan);
+      const roofLen = ld + 1.0;
+      for (const side of [-1, 1]) {
+        const slab = shadowed(new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.2, roofLen), roofMat), true);
+        slab.position.set(side * (halfSpan / 2), wallH + 0.3 + peakH / 2 + 0.05, 0);
+        slab.rotation.z = -side * slopeAngle;
+        houseGroup.add(slab);
+        // crisp white rake trim along front & back eaves
+        for (const fz of [-roofLen / 2 - 0.02, roofLen / 2 + 0.02]) {
+          const rake = new THREE.Mesh(new THREE.BoxGeometry(slopeLen + 0.08, 0.22, 0.08), trimMat);
+          rake.position.set(side * (halfSpan / 2), wallH + 0.28 + peakH / 2 + 0.05, fz);
+          rake.rotation.z = -side * slopeAngle;
+          houseGroup.add(rake);
+        }
+      }
+      const ridge = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, roofLen + 0.06), roofMat), true);
+      ridge.position.set(0, wallH + 0.3 + peakH + 0.16, 0);
+      houseGroup.add(ridge);
+
+      // decorative round attic gable vent on front gable
+      const ventFrame = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 16), trimMat);
+      ventFrame.rotation.x = Math.PI / 2;
+      ventFrame.position.set(0, wallH + 0.3 + peakH * 0.48, ld / 2 + 0.03);
+      houseGroup.add(ventFrame);
+      const ventInner = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.14, 16), toon(0x3a4048));
+      ventInner.rotation.x = Math.PI / 2;
+      ventInner.position.set(0, wallH + 0.3 + peakH * 0.48, ld / 2 + 0.03);
+      houseGroup.add(ventInner);
+
+      // brick chimney with stone cap
+      const chimney = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.92, peakH + 0.9, 0.92), brickMat), true);
+      chimney.position.set(lw * 0.26, wallH + 0.3 + (peakH + 0.9) / 2 - 0.25, -ld * 0.18);
+      houseGroup.add(chimney);
+      const chimCap = shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.14, 1.06), foundMat), true);
+      chimCap.position.set(lw * 0.26, wallH + 0.3 + peakH + 0.72, -ld * 0.18);
+      houseGroup.add(chimCap);
+
+      // wider suburban homes get an attached single-car garage door on the right side
+      const hasGarage = !isFarm && lw >= 11 && hr() < 0.65;
+      const doorX = hasGarage ? -lw * 0.2 : 0;
+
+      // front porch (facing local +Z = toward road), skirted below grade so it never floats
+      const porchW = isFarm ? lw * 0.78 : hasGarage ? lw * 0.48 : Math.min(4.8, lw * 0.5);
+      const porchD = isFarm ? 2.2 : 1.6;
+      const porchX = hasGarage ? doorX : 0;
+      const porchDeck = shadowed(new THREE.Mesh(new THREE.BoxGeometry(porchW, 0.95, porchD), porchMat), true);
+      porchDeck.position.set(porchX, -0.15, ld / 2 + porchD / 2 - 0.05);
+      houseGroup.add(porchDeck);
+      const porchRoof = shadowed(new THREE.Mesh(new THREE.BoxGeometry(porchW + 0.36, 0.2, porchD + 0.3), roofMat), true);
+      porchRoof.position.set(porchX, 2.88, ld / 2 + porchD / 2 - 0.02);
+      houseGroup.add(porchRoof);
+      const porchFascia = new THREE.Mesh(new THREE.BoxGeometry(porchW + 0.38, 0.14, 0.08), trimMat);
+      porchFascia.position.set(porchX, 2.76, ld / 2 + porchD + 0.12);
+      houseGroup.add(porchFascia);
+      for (const px of [-porchW / 2 + 0.22, porchW / 2 - 0.22]) {
+        const post = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.52, 0.16), trimMat), true);
+        post.position.set(porchX + px, 1.56, ld / 2 + porchD - 0.2);
+        houseGroup.add(post);
+      }
+      // porch railings on both sides of the entry steps
+      const stepW = 1.65;
+      const railSpan = (porchW - stepW) / 2 - 0.24;
+      if (railSpan > 0.35) {
+        for (const side of [-1, 1]) {
+          const rx = porchX + side * (stepW / 2 + railSpan / 2 + 0.08);
+          const rz = ld / 2 + porchD - 0.2;
+          const topRail = new THREE.Mesh(new THREE.BoxGeometry(railSpan, 0.08, 0.08), trimMat);
+          topRail.position.set(rx, 1.15, rz);
+          houseGroup.add(topRail);
+          const botRail = new THREE.Mesh(new THREE.BoxGeometry(railSpan, 0.06, 0.06), trimMat);
+          botRail.position.set(rx, 0.45, rz);
+          houseGroup.add(botRail);
+          const balN = Math.max(2, Math.floor(railSpan / 0.35));
+          for (let k = 0; k < balN; k++) {
+            const bx = rx - railSpan / 2 + ((k + 0.5) / balN) * railSpan;
+            const bal = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.7, 0.05), trimMat);
+            bal.position.set(bx, 0.8, rz);
+            houseGroup.add(bal);
+          }
+        }
+      }
+      // porch steps (2 risers)
+      for (let stp = 0; stp < 2; stp++) {
+        const step = shadowed(new THREE.Mesh(new THREE.BoxGeometry(stepW, 0.22, 0.42), porchMat), true);
+        step.position.set(porchX, 0.22 - stp * 0.16, ld / 2 + porchD + 0.16 + stp * 0.38);
+        houseGroup.add(step);
+      }
+
+      // front door with white frame, brass knob & glowing porch sconce
+      const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.25, 2.28, 0.1), trimMat);
+      doorFrame.position.set(doorX, 1.46, ld / 2 + 0.02);
+      houseGroup.add(doorFrame);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.02, 2.12, 0.13), doorMat);
+      door.position.set(doorX, 1.38, ld / 2 + 0.03);
+      houseGroup.add(door);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), toon(0xd4af37));
+      knob.position.set(doorX + 0.36, 1.28, ld / 2 + 0.12);
+      houseGroup.add(knob);
+      const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.14), warmLightMat);
+      sconce.position.set(doorX + 0.78, 1.98, ld / 2 + 0.08);
+      houseGroup.add(sconce);
+
+      // attached suburban garage door with top lites
+      if (hasGarage) {
+        const gx = lw * 0.25, gw = 3.6, gh = 2.35;
+        const gFrame = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.24, gh + 0.18, 0.1), trimMat);
+        gFrame.position.set(gx, 0.32 + gh / 2, ld / 2 + 0.02);
+        houseGroup.add(gFrame);
+        const gDoor = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, 0.12), toon(0xf1efe8));
+        gDoor.position.set(gx, 0.32 + gh / 2, ld / 2 + 0.03);
+        houseGroup.add(gDoor);
+        // horizontal panel lines & top window lites
+        for (const gy of [0.85, 1.4, 1.95]) {
+          const line = new THREE.Mesh(new THREE.BoxGeometry(gw - 0.1, 0.03, 0.14), toon(0xc8c5be));
+          line.position.set(gx, gy, ld / 2 + 0.03);
+          houseGroup.add(line);
+        }
+        for (let w = 0; w < 4; w++) {
+          const lite = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.3, 0.14), glassMat);
+          lite.position.set(gx - gw * 0.35 + w * (gw * 0.233), 2.34, ld / 2 + 0.03);
+          houseGroup.add(lite);
+        }
+      }
+
+      // windows on front, back, and sides (+ mullions, sills & shutters on front)
+      const addWin = (wx: number, wy: number, wz: number, rotY = 0, shutters = false) => {
+        const wg = new THREE.Group();
+        wg.position.set(wx, wy, wz);
+        wg.rotation.y = rotY;
+        wg.add(new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.38, 0.1), trimMat));
+        wg.add(new THREE.Mesh(new THREE.BoxGeometry(0.94, 1.14, 0.12), glassMat));
+        // crossbar mullions
+        wg.add(new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.05, 0.14), trimMat));
+        wg.add(new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.16, 0.14), trimMat));
+        // projecting window sill
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.09, 0.2), trimMat);
+        sill.position.set(0, -0.7, 0.04);
+        wg.add(sill);
+        if (shutters) {
+          for (const side of [-1, 1]) {
+            const sh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.36, 0.08), doorMat);
+            sh.position.set(side * 0.76, 0, 0);
+            wg.add(sh);
+          }
+        }
+        houseGroup.add(wg);
+      };
+      const floorYs = stories === 1 ? [1.85] : [1.85, 4.3];
+      for (const wy of floorYs) {
+        const upper = wy > 3;
+        for (const sx of [-lw * 0.3, lw * 0.3]) {
+          // don't place ground-floor window over garage door or front door
+          if (upper || (!hasGarage || sx < 0)) {
+            if (Math.abs(sx - doorX) > 1.35 || upper) addWin(sx, wy, ld / 2 + 0.02, 0, true);
+          }
+          addWin(sx, wy, -ld / 2 - 0.02, Math.PI);
+        }
+        if (upper) addWin(0, wy, ld / 2 + 0.02, 0, true);
+        for (const sz of [-ld * 0.24, ld * 0.24]) {
+          addWin(-lw / 2 - 0.02, wy, sz, -Math.PI / 2);
+          addWin(lw / 2 + 0.02, wy, sz, Math.PI / 2);
+        }
+      }
+
+      // concrete driveway from garage door straight to the road + walkway from front porch steps
+      const driveMat = toon(0xcfcac0);
+      const jointMat = toon(0x9a968e);
+      const addPavedStrip = (sx: number, zA: number, zB: number, width: number) => {
+        const total = zB - zA;
+        if (total <= 0.3) return;
+        const segs = Math.max(1, Math.round(total / 2.2));
+        const segLen = total / segs;
+        for (let k = 0; k < segs; k++) {
+          const zm = zA + (k + 0.5) * segLen;
+          const gy = localGroundY(sx, zm);
+          const slab = shadowed(new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, segLen - 0.04), driveMat), true);
+          slab.position.set(sx, gy + 0.05, zm);
+          houseGroup.add(slab);
+          if (k > 0) {
+            const jz = zA + k * segLen;
+            const jg = localGroundY(sx, jz);
+            const seam = new THREE.Mesh(new THREE.BoxGeometry(width + 0.01, 0.15, 0.04), jointMat);
+            seam.position.set(sx, jg + 0.05, jz);
+            houseGroup.add(seam);
+          }
+        }
+      };
+
+      if (hasGarage) {
+        const gx = lw * 0.25;
+        addPavedStrip(gx, ld / 2 + 0.05, roadEdgeZ, 3.85);
+        // short connector path from front porch steps over to the driveway
+        const walkZ = ld / 2 + porchD + 1.15;
+        const connW = gx - 1.9 - porchX + 0.7;
+        if (connW > 0.3) {
+          const cxWalk = (porchX + gx - 1.55) / 2;
+          const wgy = localGroundY(cxWalk, walkZ);
+          const conn = shadowed(new THREE.Mesh(new THREE.BoxGeometry(connW, 0.14, 1.25), driveMat), true);
+          conn.position.set(cxWalk, wgy + 0.05, walkZ);
+          houseGroup.add(conn);
+        }
+      } else if (!isFarm) {
+        // front walkway from porch steps straight to the street/sidewalk
+        addPavedStrip(porchX, ld / 2 + porchD + 0.65, roadEdgeZ, 1.45);
+      }
+
+      // foundation bushes flanking front porch + suburban mailbox beside driveway/walkway
+      for (const side of [-1, 1]) {
+        const bx = porchX + side * (porchW / 2 + 0.75);
+        if (Math.abs(bx) < lw / 2 - 0.3 && (!hasGarage || bx < lw * 0.05)) {
+          const bz = ld / 2 + 0.55;
+          const by = localGroundY(bx, bz);
+          const bush = shadowed(new THREE.Mesh(new THREE.DodecahedronGeometry(0.55, 0), bushMat), true);
+          bush.scale.set(1.15, 0.85, 0.95);
+          bush.position.set(bx, by + 0.42, bz);
+          houseGroup.add(bush);
+        }
+      }
+      if (!isFarm) {
+        const mbX = hasGarage ? lw * 0.25 + 2.3 : porchX + 1.15;
+        const mbZ = Math.max(ld / 2 + porchD + 1.5, roadEdgeZ - 1.1);
+        const mby = localGroundY(mbX, mbZ);
+        const mbPost = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.1, 0.11), trimMat), true);
+        mbPost.position.set(mbX, mby + 0.55, mbZ);
+        houseGroup.add(mbPost);
+        const mbBox = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.44), toon(0x2e3440)), true);
+        mbBox.position.set(mbX, mby + 1.15, mbZ);
+        houseGroup.add(mbBox);
+        const flag = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.08), toon(0xd93829));
+        flag.position.set(mbX + 0.13, mby + 1.2, mbZ + 0.08);
+        houseGroup.add(flag);
+      }
+
+      // fenced-in backyard on local -Z side (always away from the street), terrain-conforming
+      const yardD = isFarm ? 7.5 : 6.2;
+      const yardHalfW = lw / 2 + 1.1;
+      const fenceH = isFarm ? 1.35 : 1.75;
+      const fenceColors = [0xb68d65, 0x9c7a58, 0xc8b598, 0xebe6dc];
+      const fenceMat = toon(fenceColors[Math.floor(hr() * fenceColors.length)]);
+      const postMat = toon(0x7c6248);
+      const yStart = -ld / 2 + 0.2;
+      const yBack = -ld / 2 - yardD;
+
+      const addFenceRun = (ax: number, az: number, bx: number, bz: number) => {
+        const dx = bx - ax, dz = bz - az;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.2) return;
+        const segs = Math.max(1, Math.round(len / 2.6));
+        for (let k = 0; k < segs; k++) {
+          const t0 = k / segs, t1 = (k + 1) / segs;
+          const xA = ax + dx * t0, zA = az + dz * t0;
+          const xB = ax + dx * t1, zB = az + dz * t1;
+          const mx = (xA + xB) / 2, mz = (zA + zB) / 2;
+          const gy = localGroundY(mx, mz);
+          const panel = shadowed(new THREE.Mesh(new THREE.BoxGeometry(len / segs, fenceH, 0.1), fenceMat), true);
+          panel.position.set(mx, gy + fenceH / 2 - 0.08, mz);
+          panel.rotation.y = -Math.atan2(dz, dx);
+          houseGroup.add(panel);
+        }
+        for (let k = 0; k <= segs; k++) {
+          const t = k / segs;
+          const px = ax + dx * t, pz = az + dz * t;
+          const gy = localGroundY(px, pz);
+          const post = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.16, fenceH + 0.14, 0.16), postMat), true);
+          post.position.set(px, gy + (fenceH + 0.14) / 2 - 0.08, pz);
+          houseGroup.add(post);
+        }
+      };
+
+      // side fences from house corners to back corners, plus wing return to house walls
+      addFenceRun(-lw / 2, yStart, -yardHalfW, yStart);
+      addFenceRun(lw / 2, yStart, yardHalfW, yStart);
+      addFenceRun(-yardHalfW, yStart, -yardHalfW, yBack);
+      addFenceRun(yardHalfW, yStart, yardHalfW, yBack);
+      // back fence split around a small backyard gate
+      addFenceRun(-yardHalfW, yBack, -0.75, yBack);
+      addFenceRun(0.75, yBack, yardHalfW, yBack);
+
+      // backyard concrete patio slab + occasional wooden picnic table
+      const patioZ = -ld / 2 - 1.4;
+      const patioY = localGroundY(0, patioZ);
+      const patio = shadowed(new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.6, lw * 0.45), 0.18, 2.6), toon(0xd0cbc0)), true);
+      patio.position.set(0, patioY + 0.06, patioZ);
+      houseGroup.add(patio);
+      if (hr() < 0.55) {
+        const ptZ = -ld / 2 - 3.6;
+        const ptY = localGroundY(0, ptZ);
+        const woodMat = toon(0x9a6b42);
+        const top = shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.09, 0.82), woodMat), true);
+        top.position.set(0, ptY + 0.72, ptZ);
+        houseGroup.add(top);
+        for (const bz of [-0.62, 0.62]) {
+          const bench = shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.08, 0.28), woodMat), true);
+          bench.position.set(0, ptY + 0.42, ptZ + bz);
+          houseGroup.add(bench);
+        }
+        for (const lx of [-0.6, 0.6]) {
+          const leg = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 1.3), woodMat), true);
+          leg.position.set(lx, ptY + 0.36, ptZ);
+          houseGroup.add(leg);
+        }
+      }
+
+      polys.push(makePoly(pts, baseY + wallH + peakH));
+      buildingFootprints.push(pts);
+      return;
+    }
+
     // storeys: the generated level count, else a guess by type and size (lots of two- and three-flats)
     let floors = b.l > 0 ? Math.round(b.l) : b.h > 0 ? Math.max(1, Math.round((b.h - 2) / 4)) : 0;
     const low = /^(garage|garages|shed|carport|roof|hut|service|kiosk)$/.test(b.t);
@@ -1119,6 +1615,22 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
   const manholes: number[][] = []; // [x, y, z, kind (0 cover, 1 drain), rotY]
   const treeSpots: { x: number; z: number; s: number; c: number; conifer?: boolean }[] = [];
   const forests: P2[][] = [];
+  const drivableRoads = data.roads.filter((r) => !r.tu && DRIVABLE.has(r.k));
+  const onDrivableRoad = (px: number, pz: number, pad = 0.45): boolean => {
+    for (const r of drivableRoads) {
+      const lim = r.w / 2 + pad;
+      const lim2 = lim * lim;
+      for (let i = 0; i + 1 < r.p.length; i++) {
+        const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1];
+        const dx = bx - ax, dz = bz - az;
+        const l2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
+        const ex = ax + dx * t - px, ez = az + dz * t - pz;
+        if (ex * ex + ez * ez < lim2) return true;
+      }
+    }
+    return false;
+  };
   for (const st of streetLines) {
     if (!st.name) continue;
     const half = st.half + 1.3;
@@ -1127,13 +1639,15 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       const side = i % 2 ? 1 : -1;
       const nx = -tz * side, nz = tx * side;
       const lx = x + nx * half, lz = z + nz * half;
-      if (inBuilding(lx, lz) || nearEdge(lx, lz, 12)) return;
+      if (inBuilding(lx, lz) || nearEdge(lx, lz, 12) || onDrivableRoad(lx, lz, 0.5)) return;
       lampSide = -lampSide;
       addLamp(lx, lz, nx, nz, 1.4, 5.3);
     });
     along(st.pts, 55, (x, z, tx, tz, i) => {
       const nx = -tz * (i % 2 ? 1 : -1), nz = tx * (i % 2 ? 1 : -1);
-      solid('fire_hydrant', x + nx * (half + 0.4), z + nz * (half + 0.4), 1.3, 0);
+      const hx = x + nx * (half + 0.4), hz = z + nz * (half + 0.4);
+      if (onDrivableRoad(hx, hz, 0.5)) return;
+      solid('fire_hydrant', hx, hz, 1.3, 0);
     });
     // manhole covers down the middle of the lane, storm drains in the gutter
     if (st.half >= 4 && st.half < 14) {
@@ -1155,11 +1669,11 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       const side = i % 2 ? 1 : -1;
       const nx = -tz * side, nz = tx * side;
       const px = x + nx * (half + 0.2), pz = z + nz * (half + 0.2);
-      if (inBuilding(px, pz) || nearEdge(px, pz, 12)) return;
+      if (inBuilding(px, pz) || nearEdge(px, pz, 12) || onDrivableRoad(px, pz, 0.6)) return;
       treeSpots.push({ x: px, z: pz, s: 0.8 + rand() * 0.6, c: LEAVES[Math.floor(rand() * LEAVES.length)] });
     });
   }
-  const powerLines = buildPowerLines({ streets: streetLines, terrainAt: (x, z) => terrain.at(x, z), blocked: inBuilding, addBox: (b) => collider.addBox(b), gradient, nearEdge, rand });
+  const powerLines = buildPowerLines({ streets: streetLines, terrainAt: (x, z) => terrain.at(x, z), blocked: (x, z) => inBuilding(x, z) || onDrivableRoad(x, z, 0.5), addBox: (b) => collider.addBox(b), gradient, nearEdge, rand });
   group.add(powerLines.group);
   // ---- pigeons: on the wires, the cornices, the rooftop gear and down on the sidewalks ----
   const pigeonSpots: Spot[] = [...powerLines.perches, ...roofs.perches];
