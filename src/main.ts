@@ -5,6 +5,7 @@ import { Cat } from './cat';
 import { Human } from './human';
 import { Fleet, setCarNight } from './cars';
 import { Trains } from './trains';
+import { CityCollider, makePoly } from './citycollider';
 import { buildBusStops } from './transit';
 import { InkPipeline, markHeat } from './ink';
 import { Rat, MAX_FUEL, MAX_CLOAK } from './rat';
@@ -169,7 +170,12 @@ fleet.spawnBuses(gradient, scene, 6);
   scene.add(buildBusStops(spots, ground, gradient));
 }
 // the L
-const trains = new Trains(world.map?.rails ?? [], world.railGroundAt ?? world.terrainAt ?? (() => 0), gradient, world.stations ?? []);
+const addStationPoly = world.collider instanceof CityCollider
+  ? (pts: [number, number][], top: number, bottom?: number) => (world.collider as CityCollider).addPoly(makePoly(pts, top, bottom))
+  : undefined;
+const avoidStair = (x: number, z: number) =>
+  (world.isRoad?.(x, z) ?? false) || world.collider.solidAt(x, world.collider.terrain(x, z) + 1.0, z, 0.8);
+const trains = new Trains(world.map?.rails ?? [], world.railGroundAt ?? world.terrainAt ?? (() => 0), gradient, world.stations ?? [], addStationPoly, avoidStair);
 scene.add(trains.group);
 if (location.search.includes('shot')) Object.assign(window, { __trains: trains, __fleet: fleet, __rat: rat });
 
@@ -550,13 +556,13 @@ function frame(now: number) {
     },
     level,
   );
-  // ---- auto-orient: ease the camera round behind the way the rat faces ----
+  // ---- auto-orient: ease the camera round behind the way the rat faces (mobile/touch only) ----
   {
     const behind = rat.yaw + Math.PI;
     let d = behind - camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
     if (camSnap) camYaw = behind;
-    else if ((lookHold -= realDt) <= 0) camYaw += d * (1 - Math.exp(-realDt * 4));
+    else if (touch.enabled && (lookHold -= realDt) <= 0) camYaw += d * (1 - Math.exp(-realDt * 4));
   }
   if (rat.jumped) {
     rat.jumped = false;

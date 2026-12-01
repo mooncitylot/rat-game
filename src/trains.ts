@@ -120,27 +120,82 @@ function chain(seed: number, polys: P2[][], used: Set<number>): P2[] {
 
 interface Parts { body: THREE.BufferGeometry; glass: THREE.BufferGeometry; lamps: THREE.BufferGeometry; tails: THREE.BufferGeometry; trucks: THREE.BufferGeometry }
 function carParts(stripe: number): Parts {
-  const SILVER = 0xc3c7cd, ROOF = 0x9a9ea6;
+  const SILVER = 0xc8ccd2, FLUTE = 0xb4b8c0, ROOF = 0x90949c, DARK = 0x26282e, DOOR = 0xd4d8de;
   const H = 3.6;
+  const bodyParts: THREE.BufferGeometry[] = [
+    cube(3.2, H - 0.9, CAR_LEN, 0, 0.9 + (H - 0.9) / 2, 0, SILVER), // main carbody
+    cube(3.23, 0.28, CAR_LEN - 0.1, 0, 1.05, 0, FLUTE), // fluted stainless lower skirt
+    cube(3.24, 0.42, CAR_LEN - 0.15, 0, 1.48, 0, stripe), // line-colour livery band
+    cube(3.22, 0.14, CAR_LEN - 0.2, 0, 3.32, 0, FLUTE), // upper roofline trim
+    // contoured roof + twin HVAC pods + ventilation ribs
+    cube(2.96, 0.22, CAR_LEN - 0.3, 0, H + 0.08, 0, ROOF),
+    cube(2.5, 0.14, CAR_LEN - 0.8, 0, H + 0.22, 0, 0x848890),
+    cube(1.85, 0.26, 2.8, 0, H + 0.36, -3.4, 0x7a7e86), // rear HVAC
+    cube(1.85, 0.26, 2.8, 0, H + 0.36, 3.4, 0x7a7e86), // front HVAC
+    // end gangway bellows (inter-car diaphragm) + dark rubber bumpers
+    cube(1.45, 2.25, 0.32, 0, 2.08, CAR_LEN / 2 + 0.14, DARK),
+    cube(1.45, 2.25, 0.32, 0, 2.08, -CAR_LEN / 2 - 0.14, DARK),
+    cube(3.15, 0.22, 0.16, 0, 0.96, CAR_LEN / 2 + 0.06, DARK),
+    cube(3.15, 0.22, 0.16, 0, 0.96, -CAR_LEN / 2 - 0.06, DARK),
+  ];
+  // two pairs of sliding double doors per side + window mullions separating individual panes
+  for (const dz of [-3.6, 3.6]) {
+    bodyParts.push(
+      cube(3.25, 2.15, 1.42, 0, 2.05, dz, DOOR), // door leaf pair
+      cube(3.27, 2.15, 0.05, 0, 2.05, dz, DARK), // center door seam
+      cube(3.26, 2.18, 0.06, 0, 2.05, dz - 0.72, DARK), // door frame edges
+      cube(3.26, 2.18, 0.06, 0, 2.05, dz + 0.72, DARK),
+    );
+  }
+  for (const mz of [-6.0, -1.6, 0, 1.6, 6.0]) {
+    bodyParts.push(cube(3.26, 1.05, 0.22, 0, 2.55, mz, SILVER)); // window pillars
+  }
+
+  const glassParts: THREE.BufferGeometry[] = [
+    cube(3.24, 0.96, CAR_LEN - 1.5, 0, 2.55, 0, 0x1d2a36), // side window band (segmented by pillars)
+    cube(3.28, 0.92, 0.48, 0, 2.55, -3.6 - 0.34, 0x1d2a36), // door glass panes
+    cube(3.28, 0.92, 0.48, 0, 2.55, -3.6 + 0.34, 0x1d2a36),
+    cube(3.28, 0.92, 0.48, 0, 2.55, 3.6 - 0.34, 0x1d2a36),
+    cube(3.28, 0.92, 0.48, 0, 2.55, 3.6 + 0.34, 0x1d2a36),
+    // front & rear cab windshields (flanking gangway)
+    cube(0.7, 1.1, 0.06, -1.05, 2.6, CAR_LEN / 2 + 0.02, 0x1d2a36),
+    cube(0.7, 1.1, 0.06, 1.05, 2.6, CAR_LEN / 2 + 0.02, 0x1d2a36),
+    cube(0.7, 1.1, 0.06, -1.05, 2.6, -CAR_LEN / 2 - 0.02, 0x1d2a36),
+    cube(0.7, 1.1, 0.06, 1.05, 2.6, -CAR_LEN / 2 - 0.02, 0x1d2a36),
+  ];
+
+  const truckParts: THREE.BufferGeometry[] = [
+    cube(2.9, 0.14, CAR_LEN - 0.5, 0, 0.86, 0, 0x34353c), // underframe
+    cube(2.2, 0.48, 2.6, 0, 0.58, 0, 0x26282e), // center under-car traction/air equipment
+    cube(0.45, 0.25, 0.7, 0, 0.65, CAR_LEN / 2 + 0.3, DARK), // couplers
+    cube(0.45, 0.25, 0.7, 0, 0.65, -CAR_LEN / 2 - 0.3, DARK),
+  ];
+  for (const bz of [-4.6, 4.6]) {
+    truckParts.push(
+      cube(2.5, 0.45, 2.9, 0, 0.58, bz, 0x2a2b31), // bogie frame
+      cube(2.65, 0.22, 2.7, 0, 0.48, bz, 0x3a3c44), // side beams
+    );
+    // wheelsets
+    for (const wz of [-0.95, 0.95]) {
+      for (const wx of [-0.72, 0.72]) {
+        truckParts.push(cube(0.14, 0.62, 0.62, wx, 0.32, bz + wz, 0x4a4d56));
+      }
+    }
+  }
+
   return {
-    body: merge([
-      cube(3.2, H - 0.9, CAR_LEN, 0, 0.9 + (H - 0.9) / 2, 0, SILVER),
-      cube(3.22, 0.5, CAR_LEN - 0.4, 0, 1.45, 0, stripe), // line-colour band
-      cube(2.8, 0.3, CAR_LEN - 0.6, 0, H + 0.1, 0, ROOF),
-      cube(1.8, 0.25, 4, 0, H + 0.35, -2, 0x888c94), // roof equipment
+    body: merge(bodyParts),
+    glass: merge(glassParts),
+    lamps: merge([
+      cube(0.36, 0.2, 0.06, -0.95, 1.22, CAR_LEN / 2 + 0.04, 0xfff3c8), // headlights
+      cube(0.36, 0.2, 0.06, 0.95, 1.22, CAR_LEN / 2 + 0.04, 0xfff3c8),
+      cube(1.15, 0.24, 0.06, 0, 3.35, CAR_LEN / 2 + 0.04, 0xffb84d), // front destination headsign
     ]),
-    glass: merge([
-      cube(3.24, 0.95, CAR_LEN - 1.6, 0, 2.55, 0, 0x1d2a36),
-      cube(2.6, 1.3, 0.06, 0, 2.6, CAR_LEN / 2 + 0.02, 0x1d2a36), // end windows
-      cube(2.6, 1.3, 0.06, 0, 2.6, -CAR_LEN / 2 - 0.02, 0x1d2a36),
+    tails: merge([
+      cube(0.28, 0.18, 0.06, -0.95, 1.22, -CAR_LEN / 2 - 0.04, 0xff3a2a),
+      cube(0.28, 0.18, 0.06, 0.95, 1.22, -CAR_LEN / 2 - 0.04, 0xff3a2a),
     ]),
-    lamps: merge([cube(0.4, 0.22, 0.06, -0.9, 1.2, CAR_LEN / 2 + 0.04, 0xfff3c8), cube(0.4, 0.22, 0.06, 0.9, 1.2, CAR_LEN / 2 + 0.04, 0xfff3c8)]),
-    tails: merge([cube(0.3, 0.2, 0.06, -0.9, 1.2, -CAR_LEN / 2 - 0.04, 0xff3a2a), cube(0.3, 0.2, 0.06, 0.9, 1.2, -CAR_LEN / 2 - 0.04, 0xff3a2a)]),
-    trucks: merge([
-      cube(2.6, 0.7, 3.4, 0, 0.55, 4.6, 0x2a2b31),
-      cube(2.6, 0.7, 3.4, 0, 0.55, -4.6, 0x2a2b31),
-      cube(3.0, 0.12, CAR_LEN - 0.5, 0, 0.88, 0, 0x34353c), // underframe
-    ]),
+    trucks: merge(truckParts),
   };
 }
 
@@ -201,7 +256,14 @@ export class Trains {
   private day = new THREE.Color(0x1d2a36);
   private night = new THREE.Color(0xffe39a);
 
-  constructor(rails: P2[][], private terrainAt: (x: number, z: number) => number, gradient: THREE.DataTexture, stations: { p: P2; name: string }[] = []) {
+  constructor(
+    rails: P2[][],
+    private terrainAt: (x: number, z: number) => number,
+    gradient: THREE.DataTexture,
+    stations: { p: P2; name: string }[] = [],
+    private addPoly?: (pts: P2[], top: number, bottom?: number) => void,
+    private avoidStair?: (x: number, z: number) => boolean,
+  ) {
     const polys = rails.filter((r) => r.length >= 2);
     if (!polys.length) return;
     const order = polys.map((_, i) => i).sort((a, b) => polys[b].length - polys[a].length);
@@ -255,25 +317,265 @@ export class Trains {
     const centre = { x: 0, z: 0, tx: 0, tz: 0 };
     t.at(stopS - TRAIN_LEN / 2, centre);
     const yaw = Math.atan2(centre.tx, centre.tz);
+    const sinY = Math.sin(yaw), cosY = Math.cos(yaw);
     const y = this.terrainAt(centre.x, centre.z) + DECK;
     const side = t.platformSide;
     const L = TRAIN_LEN + 6;
-    const parts = [
-      cube(4.0, 2.4, L, 0, -0.3 + 0.0, 0, 0x8d8a84), // platform block, sunk below deck level
-      cube(4.0, 0.12, L, 0, 0.9, 0, 0xb9b4a8), // platform surface
+    const PLAT_Y = 0.96; // top of platform surface in local station coords
+    const lineCol = ti % 2 ? 0xd88a1c : 0x2a8c4a;
+    const STEEL = 0x3a3f46, DARK = 0x23262d, WOOD = 0x8a5c3c, CONC = 0xb9b4a8;
+
+    /** Transform a box in body-local coords (x, z) to world CCW polygon and register with collider. */
+    const toWorld = (lx: number, lz: number): P2 => {
+      const gx = lx + side * 4.2;
+      return [centre.x + gx * cosY + lz * sinY, centre.z - gx * sinY + lz * cosY];
+    };
+    const addLocalBox = (lx: number, lz: number, w: number, d: number, topY: number, botY?: number): void => {
+      if (!this.addPoly) return;
+      const hw = w / 2, hd = d / 2;
+      const pts: P2[] = [
+        toWorld(lx - hw, lz - hd),
+        toWorld(lx + hw, lz - hd),
+        toWorld(lx + hw, lz + hd),
+        toWorld(lx - hw, lz + hd),
+      ];
+      let a2 = 0;
+      for (let k = 0; k < 4; k++) a2 += pts[k][0] * pts[(k + 1) % 4][1] - pts[(k + 1) % 4][0] * pts[k][1];
+      this.addPoly(a2 < 0 ? [...pts].reverse() : pts, topY, botY);
+    };
+
+    const parts: THREE.BufferGeometry[] = [
+      cube(4.0, 2.4, L, 0, -0.3, 0, 0x8d8a84), // platform block, sunk below deck level
+      cube(4.0, 0.12, L, 0, 0.9, 0, CONC), // platform surface
       cube(0.25, 0.1, L, 1.9 * -side, 0.97, 0, 0xe8c84a), // tactile edge strip
     ];
-    // canopy: roof on posts, with a sign on the street side
+    // walkable platform collider
+    addLocalBox(0, 0, 4.0, L, y + PLAT_Y, y - 1.5);
+
+    // ---- pick staircase position (stairZ, stairDir) along platform that avoids roads & buildings ----
+    const STAIR_W = 2.4;
+    const RUN = 8.4; // horizontal length of each flight
+    const xUpper = side * (2.0 + STAIR_W / 2 + 0.1);
+    const xLower = side * (2.0 + STAIR_W + 0.2 + STAIR_W / 2);
+    const midX = (xUpper + xLower) / 2;
+    let stairZ = 0, stairDir = 1;
+    if (this.avoidStair) {
+      let bestScore = Infinity;
+      const zCands = [0, -14, 14, -24, 24, -34, 34];
+      for (const zc of zCands) {
+        for (const dir of [1, -1]) {
+          let score = 0;
+          const samples: [number, number][] = [
+            [xLower, zc + dir * 1.4], // stair foot / entrance arch
+            [xLower, zc + dir * 0.2], // sidewalk apron in front of entrance
+            [xLower, zc + dir * 5.0], // lower flight midpoint
+            [midX, zc + dir * (1.6 + RUN + 1.3)], // mid landing
+            [xLower, zc + dir * (1.6 + RUN + 1.3)], // outer mid column
+            [xUpper, zc + dir * (1.6 + RUN + 1.3)], // inner mid column
+          ];
+          for (const [sx, sz] of samples) {
+            const [wx, wz] = toWorld(sx, sz);
+            if (this.avoidStair(wx, wz)) score += 1;
+          }
+          // slight preference for central placements when tied
+          const total = score * 100 + Math.abs(zc) * 0.1;
+          if (total < bestScore) {
+            bestScore = total;
+            stairZ = zc;
+            stairDir = dir;
+          }
+        }
+      }
+    }
+
+    // platform safety railings (outer street edge with opening at stairZ +- 1.5, plus both ends)
+    const rx = 1.92 * side;
+    const openLo = Math.max(-L / 2 + 0.2, stairZ - 1.5);
+    const openHi = Math.min(L / 2 - 0.2, stairZ + 1.5);
+    for (const [z0, z1] of [[-L / 2, openLo], [openHi, L / 2]] as [number, number][]) {
+      if (z1 - z0 < 0.2) continue;
+      const rl = z1 - z0, zm = (z0 + z1) / 2;
+      parts.push(
+        cube(0.06, 0.06, rl, rx, PLAT_Y + 1.05, zm, STEEL),
+        cube(0.05, 0.05, rl, rx, PLAT_Y + 0.55, zm, STEEL),
+      );
+      for (let z = z0; z <= z1 + 0.01; z += 3.0) {
+        parts.push(cube(0.07, 1.08, 0.07, rx, PLAT_Y + 0.54, Math.min(z, z1), STEEL));
+      }
+    }
+    for (const ez of [-L / 2 + 0.08, L / 2 - 0.08]) {
+      parts.push(
+        cube(3.9, 0.06, 0.06, 0, PLAT_Y + 1.05, ez, STEEL),
+        cube(3.9, 0.05, 0.05, 0, PLAT_Y + 0.55, ez, STEEL),
+      );
+    }
+
+    // platform furnishings: slatted benches with armrests, trash bins, route map kiosk, fare turnstiles + TVM
+    const benchZs = [-28, -14, 14, 28].filter((bz) => Math.abs(bz - stairZ) > 4.5);
+    for (const bz of benchZs) {
+      // wooden slats (seat + backrest) + cast-iron legs & armrests
+      for (const sx of [-0.16, 0, 0.16]) {
+        parts.push(cube(0.11, 0.05, 2.3, (1.1 + sx) * side, PLAT_Y + 0.46, bz, WOOD));
+      }
+      for (const sy of [0.64, 0.8]) {
+        parts.push(cube(0.06, 0.11, 2.3, 1.38 * side, PLAT_Y + sy, bz, WOOD));
+      }
+      for (const lz of [-1.02, 0, 1.02]) {
+        parts.push(
+          cube(0.52, 0.44, 0.07, 1.12 * side, PLAT_Y + 0.22, bz + lz, DARK),
+          cube(0.5, 0.06, 0.06, 1.12 * side, PLAT_Y + 0.65, bz + lz, DARK), // armrest
+        );
+      }
+    }
+    for (const tz of [-20, 20]) {
+      if (Math.abs(tz - stairZ) < 3.5) continue;
+      parts.push(
+        cube(0.46, 0.86, 0.46, 1.48 * side, PLAT_Y + 0.43, tz, DARK),
+        cube(0.48, 0.08, 0.48, 1.48 * side, PLAT_Y + 0.88, tz, STEEL),
+      );
+    }
+    // route map kiosk
+    const kioskZ = stairZ + (stairZ > 0 ? -5.5 : 5.5);
+    parts.push(
+      cube(0.18, 2.1, 1.4, 1.35 * side, PLAT_Y + 1.05, kioskZ, STEEL),
+      cube(0.22, 1.1, 1.2, 1.35 * side, PLAT_Y + 1.35, kioskZ, 0xf0ead8),
+    );
+    // realistic fare turnstile array (stainless cabinets, glowing card readers, barrier paddles) + ticket vending machine
+    const STAINLESS = 0xb8bec6;
+    for (const gz of [-1.1, 0, 1.1]) {
+      const z = stairZ + gz;
+      parts.push(
+        cube(0.95, 0.96, 0.22, 1.42 * side, PLAT_Y + 0.48, z, STAINLESS), // cabinet body
+        cube(0.97, 0.08, 0.24, 1.42 * side, PLAT_Y + 0.98, z, lineCol), // top line accent
+        cube(0.22, 0.06, 0.16, 1.72 * side, PLAT_Y + 1.03, z, 0x3ad66b), // glowing green tap-card reader
+      );
+      if (gz < 1.0) {
+        // barrier paddles spanning the aisle between turnstile cabinets
+        parts.push(
+          cube(0.05, 0.52, 0.36, 1.42 * side, PLAT_Y + 0.62, z + 0.34, 0xd84438),
+          cube(0.05, 0.52, 0.36, 1.42 * side, PLAT_Y + 0.62, z + 0.76, 0xd84438),
+        );
+      }
+    }
+    // ticket vending machine (TVM) next to the turnstile array
+    const tvmZ = stairZ + (stairZ >= 0 ? -2.35 : 2.35);
+    parts.push(
+      cube(0.62, 1.85, 0.95, 1.52 * side, PLAT_Y + 0.92, tvmZ, 0x2a3444),
+      cube(0.06, 0.55, 0.62, 1.2 * side, PLAT_Y + 1.28, tvmZ, 0x8cd2f0), // lit touchscreen
+      cube(0.64, 0.18, 0.97, 1.52 * side, PLAT_Y + 1.82, tvmZ, lineCol), // header band
+    );
+
+    // ---- switchback staircase from street level up to the platform ----
+    const footZ = stairZ + stairDir * 1.6;
+    const midStartZ = stairZ + stairDir * (1.6 + RUN);
+    const midCenterZ = stairZ + stairDir * (1.6 + RUN + 1.3);
+    const footWorld = toWorld(xLower, footZ);
+    const groundY = this.terrainAt(footWorld[0], footWorld[1]);
+    const platWorldY = y + PLAT_Y;
+    const totalRise = Math.max(2.0, platWorldY - groundY);
+    const midWorldY = groundY + totalRise * 0.5;
+    const midLocalY = midWorldY - y;
+    const groundLocalY = groundY - y;
+
+    // upper landing connecting to platform opening (z in [stairZ - 1.6, stairZ + 1.6])
+    parts.push(
+      cube(STAIR_W + 0.2, 0.28, 3.2, xUpper, PLAT_Y - 0.14, stairZ, CONC),
+      cube(0.06, 0.06, 3.2, xUpper + side * (STAIR_W / 2), PLAT_Y + 1.05, stairZ, STEEL),
+      cube(STAIR_W + 0.2, 0.06, 0.06, xUpper, PLAT_Y + 1.05, stairZ - stairDir * 1.58, STEEL),
+    );
+    addLocalBox(xUpper, stairZ, STAIR_W + 0.2, 3.2, platWorldY, platWorldY - 0.6);
+
+    // mid landing spanning both flights + support columns to ground
+    const midSpan = Math.abs(xLower - xUpper) + STAIR_W + 0.2;
+    parts.push(
+      cube(midSpan, 0.3, 2.6, midX, midLocalY - 0.15, midCenterZ, CONC),
+      cube(midSpan, 0.06, 0.06, midX, midLocalY + 1.05, midCenterZ + stairDir * 1.26, STEEL),
+      cube(0.06, 0.06, 2.6, midX + side * (midSpan / 2 - 0.04), midLocalY + 1.05, midCenterZ, STEEL),
+      cube(0.06, 0.06, 2.6, midX - side * (midSpan / 2 - 0.04), midLocalY + 1.05, midCenterZ, STEEL),
+    );
+    addLocalBox(midX, midCenterZ, midSpan, 2.6, midWorldY, midWorldY - 0.6);
+    const colH = Math.max(0.5, midLocalY - groundLocalY);
+    for (const cx of [midX - midSpan * 0.42, midX + midSpan * 0.42]) {
+      for (const cz of [midCenterZ - 1.1, midCenterZ + 1.1]) {
+        parts.push(cube(0.32, colH, 0.32, cx, groundLocalY + colH / 2, cz, STEEL));
+      }
+    }
+
+    // build each flight with rat-steppable risers (<= 0.20 m each, under rat STEP = 0.25)
+    const buildFlight = (fx: number, zStart: number, zEnd: number, yStartW: number, yEndW: number) => {
+      const steps = Math.max(12, Math.ceil(Math.abs(yEndW - yStartW) / 0.2));
+      const dz = (zEnd - zStart) / steps;
+      const dy = (yEndW - yStartW) / steps;
+      const treadD = Math.abs(dz) + 0.04;
+      for (let s = 0; s < steps; s++) {
+        const cz = zStart + (s + 0.5) * dz;
+        const topW = yStartW + (s + 1) * dy;
+        const topL = topW - y;
+        parts.push(cube(STAIR_W, 0.18, treadD, fx, topL - 0.09, cz, CONC));
+        addLocalBox(fx, cz, STAIR_W, treadD, topW, topW - 0.55);
+      }
+      // angled side stringers + handrails
+      const len = Math.hypot(zEnd - zStart, yEndW - yStartW);
+      const pitch = Math.atan2(yStartW - yEndW, zEnd - zStart);
+      const midZ = (zStart + zEnd) / 2;
+      const midYL = (yStartW + yEndW) / 2 - y;
+      for (const sx of [-STAIR_W / 2 - 0.04, STAIR_W / 2 + 0.04]) {
+        const sg = cube(0.1, 0.35, len, 0, 0, 0, STEEL).rotateX(pitch).translate(fx + sx, midYL - 0.15, midZ);
+        const hr = cube(0.06, 0.06, len, 0, 0, 0, STEEL).rotateX(pitch).translate(fx + sx, midYL + 0.98, midZ);
+        parts.push(sg, hr);
+      }
+    };
+    // upper flight: footZ (platWorldY) -> midStartZ (midWorldY)
+    buildFlight(xUpper, footZ, midStartZ, platWorldY, midWorldY);
+    // lower flight: midStartZ (midWorldY) -> footZ (groundY)
+    buildFlight(xLower, midStartZ, footZ, midWorldY, groundY);
+
+    // ground-level station entrance arch at the foot of the lower flight
+    const archZ = footZ - stairDir * 0.1;
+    parts.push(
+      cube(0.24, 3.2, 0.24, xLower - STAIR_W / 2 - 0.1, groundLocalY + 1.6, archZ, STEEL),
+      cube(0.24, 3.2, 0.24, xLower + STAIR_W / 2 + 0.1, groundLocalY + 1.6, archZ, STEEL),
+      cube(STAIR_W + 0.6, 0.55, 0.45, xLower, groundLocalY + 3.25, archZ, DARK),
+      cube(STAIR_W + 0.62, 0.16, 0.48, xLower, groundLocalY + 3.55, archZ, lineCol),
+      cube(STAIR_W, 0.08, 0.28, xLower, groundLocalY + 2.94, archZ, 0xfff1b0), // entrance light
+    );
+
+    // canopy: roof on posts + glowing unlit station lights (canopy strips, platform end posts, stair/entrance lights)
     const canopy: THREE.BufferGeometry[] = [cube(4.6, 0.22, L - 10, 0.2 * side, 5.0, 0, 0x4a5058)];
-    for (let z = -L / 2 + 8; z <= L / 2 - 8; z += 11) canopy.push(cube(0.18, 4.0, 0.18, 1.5 * side, 3.0, z, 0x3a3f46));
-    for (let z = -L / 2 + 8; z <= L / 2 - 8; z += 22) canopy.push(cube(1.6, 0.06, 0.6, 0, 4.85, z, 0xfff1b0)); // light strips
+    for (let z = -L / 2 + 8; z <= L / 2 - 8; z += 11) canopy.push(cube(0.18, 4.0, 0.18, 1.5 * side, 3.0, z, STEEL));
+    const glowParts: THREE.BufferGeometry[] = [];
+    for (let z = -L / 2 + 7; z <= L / 2 - 7; z += 9) {
+      canopy.push(cube(1.8, 0.08, 0.34, 0, 4.86, z, DARK)); // light fixture housing
+      glowParts.push(cube(1.65, 0.07, 0.24, 0, 4.81, z, 0xfff2b8)); // glowing fluorescent tube
+    }
+    // lamp posts at both open ends of the platform
+    for (const ez of [-L / 2 + 2.5, L / 2 - 2.5]) {
+      canopy.push(
+        cube(0.14, 3.6, 0.14, 1.45 * side, PLAT_Y + 1.8, ez, STEEL),
+        cube(0.55, 0.08, 0.55, 1.45 * side, PLAT_Y + 3.65, ez, DARK),
+      );
+      glowParts.push(cube(0.36, 0.42, 0.36, 1.45 * side, PLAT_Y + 3.4, ez, 0xfff2b8));
+    }
+    // stair landing & entrance lights
+    canopy.push(
+      cube(0.12, 2.8, 0.12, midX + side * (midSpan / 2 - 0.1), midLocalY + 1.4, midCenterZ, STEEL),
+    );
+    glowParts.push(
+      cube(0.32, 0.34, 0.32, midX + side * (midSpan / 2 - 0.1), midLocalY + 2.85, midCenterZ, 0xfff2b8), // mid-landing lamp
+      cube(STAIR_W, 0.1, 0.3, xLower, groundLocalY + 2.93, archZ, 0xfff2b8), // street entrance glow
+      cube(1.2, 0.08, 0.26, xUpper, PLAT_Y + 3.1, stairZ, 0xfff2b8), // upper stair landing light
+    );
+
     const mat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true });
     const body = new THREE.Mesh(merge([...parts, ...canopy]), mat);
     body.castShadow = body.receiveShadow = true;
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
+    const glowMesh = new THREE.Mesh(merge(glowParts), glowMat);
     // platform sits beside the track, away from the other one
     const wrap = new THREE.Group();
     body.position.x = side * 4.2;
-    wrap.add(body);
+    glowMesh.position.x = side * 4.2;
+    wrap.add(body, glowMesh);
     // name sign
     const c = document.createElement('canvas');
     c.width = 512;

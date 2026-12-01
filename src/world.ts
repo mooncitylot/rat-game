@@ -63,6 +63,7 @@ export interface World {
   terrainAt?: (x: number, z: number) => number;
   carHeightAt?: (x: number, z: number) => number; // road surface for traffic
   railGroundAt?: (x: number, z: number) => number; // what the elevated tracks stand on (ignores the river channel)
+  isRoad?: (x: number, z: number) => boolean; // true if (x, z) is on a drivable road or water
   stations?: { p: [number, number]; name: string }[]; // the elevated loop's stops
   streetAt?: (x: number, z: number) => string | null; // full OSM name of the street (or its sidewalk) at a point
   catRoutes: THREE.Vector2[][]; // alley patrols

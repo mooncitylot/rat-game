@@ -1496,26 +1496,67 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     buildBridges(data.bridges ?? [], river, { group, gradient, addBox: (b) => collider.addBox(b) });
   }
 
-  // ---- the elevated L: a deck on columns ----
+  // ---- the elevated L: a deck on columns, with ties, steel rails, third rail, guard curbs, and walkable deck ----
   {
     const deckMat = toon(0x4a4f5c), colMat = toon(0x3a3d46);
+    const railMat = toon(0x9aa2ad), tieMat = toon(0x5a4636), thirdRailMat = toon(0xd8b23a);
     const decks: THREE.BufferGeometry[] = [], cols: THREE.BufferGeometry[] = [];
+    const railsGeo: THREE.BufferGeometry[] = [], tiesGeo: THREE.BufferGeometry[] = [], thirdGeo: THREE.BufferGeometry[] = [];
+    const addRibbon = (mb: MeshBuilder, a: number[], b: number[], nx: number, nz: number, hw: number, h: number) => {
+      const L0 = [a[0] - nx * hw, a[1] + h, a[2] - nz * hw], R0 = [a[0] + nx * hw, a[1] + h, a[2] + nz * hw];
+      const L1 = [b[0] - nx * hw, b[1] + h, b[2] - nz * hw], R1 = [b[0] + nx * hw, b[1] + h, b[2] + nz * hw];
+      const LB0 = [L0[0], a[1], L0[2]], RB0 = [R0[0], a[1], R0[2]], LB1 = [L1[0], b[1], L1[2]], RB1 = [R1[0], b[1], R1[2]];
+      mb.quad(L0, R0, R1, L1, [[0, 0], [1, 0], [1, 1], [0, 1]], [0, 1, 0]);
+      mb.quad(L0, L1, LB1, LB0, [[0, 0], [1, 0], [1, 1], [0, 1]], [-nx, 0, -nz]);
+      mb.quad(R1, R0, RB0, RB1, [[0, 0], [1, 0], [1, 1], [0, 1]], [nx, 0, nz]);
+    };
     for (const r of data.rails) {
       if (!r.el) continue;
       const p = resample(r.p, 6);
       const top = (q: P2) => railGround(q[0], q[1]) + 10;
       const s = sides(p, 6.5);
       const mb = new MeshBuilder();
+      const railMb = new MeshBuilder();
+      const thirdMb = new MeshBuilder();
       for (let i = 0; i + 1 < p.length; i++) {
-        const L0 = [s[i].l[0], top(p[i]), s[i].l[1]], R0 = [s[i].r[0], top(p[i]), s[i].r[1]], L1 = [s[i + 1].l[0], top(p[i + 1]), s[i + 1].l[1]], R1 = [s[i + 1].r[0], top(p[i + 1]), s[i + 1].r[1]];
+        const y0 = top(p[i]), y1 = top(p[i + 1]);
+        const L0 = [s[i].l[0], y0, s[i].l[1]], R0 = [s[i].r[0], y0, s[i].r[1]], L1 = [s[i + 1].l[0], y1, s[i + 1].l[1]], R1 = [s[i + 1].r[0], y1, s[i + 1].r[1]];
         mb.quad(L0, R0, R1, L1, [[0, 0], [1, 0], [1, 1], [0, 1]], [0, 1, 0]);
         const d = (a: number[]) => [a[0], a[1] - 1.1, a[2]];
         mb.quad(d(L0), d(R0), d(R1), d(L1), [[0, 0], [1, 0], [1, 1], [0, 1]], [0, -1, 0]);
         const nl = [-(p[i + 1][1] - p[i][1]), 0, p[i + 1][0] - p[i][0]], nn = Math.hypot(nl[0], nl[2]) || 1;
-        mb.quad(L0, L1, d(L1), d(L0), [[0, 0], [1, 0], [1, 1], [0, 1]], [nl[0] / nn, 0, nl[2] / nn]);
-        mb.quad(R0, R1, d(R1), d(R0), [[0, 0], [1, 0], [1, 1], [0, 1]], [-nl[0] / nn, 0, -nl[2] / nn]);
+        const nx = nl[0] / nn, nz = nl[2] / nn;
+        mb.quad(L0, L1, d(L1), d(L0), [[0, 0], [1, 0], [1, 1], [0, 1]], [nx, 0, nz]);
+        mb.quad(R0, R1, d(R1), d(R0), [[0, 0], [1, 0], [1, 1], [0, 1]], [-nx, 0, -nz]);
+
+        // side guard curbs along the deck edges
+        for (const edge of [-3.1, 3.1]) {
+          addRibbon(mb, [p[i][0] + nx * edge, y0, p[i][1] + nz * edge], [p[i + 1][0] + nx * edge, y1, p[i + 1][1] + nz * edge], nx, nz, 0.14, 0.28);
+        }
+        // twin steel running rails (standard gauge 1.44 m)
+        for (const off of [-0.72, 0.72]) {
+          addRibbon(railMb, [p[i][0] + nx * off, y0 + 0.08, p[i][1] + nz * off], [p[i + 1][0] + nx * off, y1 + 0.08, p[i + 1][1] + nz * off], nx, nz, 0.06, 0.14);
+        }
+        // electrified third rail with yellow cover board
+        addRibbon(thirdMb, [p[i][0] + nx * 1.18, y0 + 0.08, p[i][1] + nz * 1.18], [p[i + 1][0] + nx * 1.18, y1 + 0.08, p[i + 1][1] + nz * 1.18], nx, nz, 0.09, 0.22);
+
+        // walkable elevated deck collider (elevated Poly with bottom so rat walks freely underneath)
+        const deckTop = Math.max(y0, y1);
+        collider.addPoly(makePoly(windCCW([[L0[0], L0[2]], [R0[0], R0[2]], [R1[0], R1[2]], [L1[0], L1[2]]]), deckTop, deckTop - 1.2));
       }
       decks.push(mb.build());
+      railsGeo.push(railMb.build());
+      thirdGeo.push(thirdMb.build());
+
+      // wooden railroad ties / sleepers along the track
+      along(p, 0.95, (x, z, dx, dz) => {
+        const y = railGround(x, z) + 10;
+        const g = new THREE.BoxGeometry(2.35, 0.1, 0.24);
+        g.rotateY(Math.atan2(dx, dz));
+        g.translate(x, y + 0.05, z);
+        tiesGeo.push(g);
+      });
+
       along(p, 14, (x, z) => {
         // no columns in the street or the river: the deck spans them
         const road = segs.nearest(x, z, false);
@@ -1526,6 +1567,9 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
       });
     }
     if (decks.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(decks, false)!, deckMat), true));
+    if (tiesGeo.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(tiesGeo, false)!, tieMat), true));
+    if (railsGeo.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(railsGeo, false)!, railMat), true));
+    if (thirdGeo.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(thirdGeo, false)!, thirdRailMat), true));
     if (cols.length) group.add(shadowed(new THREE.Mesh(mergeGeometries(cols, false)!, colMat), true));
   }
 
@@ -1634,6 +1678,10 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     carHeightAt: (x, z) => terrain.at(x, z),
     terrainAt: (x, z) => terrain.at(x, z),
     railGroundAt: railGround,
+    isRoad: (x: number, z: number) => {
+      const road = segs.nearest(x, z, false);
+      return !!(road && road.d < 1.5) || inWater(x, z);
+    },
     stations: data.stations ?? [],
     streetAt: (x, z) => namedStreets.at(x, z),
     catRoutes: catRoutes.sort(() => rand() - 0.5),

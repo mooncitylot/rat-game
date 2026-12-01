@@ -146,6 +146,10 @@ export class FacadeKit {
   private ironMat: THREE.MeshToonMaterial;
   private pathMat: THREE.MeshToonMaterial;
   private jointMat: THREE.MeshToonMaterial;
+  private woodMat: THREE.MeshToonMaterial;
+  private terracottaMat: THREE.MeshToonMaterial;
+  private foliageMat: THREE.MeshToonMaterial;
+  private sconceBulbMat: THREE.MeshBasicMaterial;
   private batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
   private brickMats = new Map<string, THREE.MeshToonMaterial>();
 
@@ -179,6 +183,10 @@ export class FacadeKit {
     for (let i = 0; i < 6; i++) this.murals.push(new THREE.MeshToonMaterial({ map: makeMural(i + 1), gradientMap: gradient }));
     this.doorMats = [0x2b2230, 0x1f3a4a, 0x4a2a2a, 0x2a3a2a].map((c) => this.toon(c));
     this.awningMats = [0xd94a3a, 0x2f7a8a, 0xe0b23a, 0x3a5aa8, 0xf0e6d0].map((c) => this.toon(c));
+    this.woodMat = this.toon(0x8a5c3c);
+    this.terracottaMat = this.toon(0xc46342);
+    this.foliageMat = this.toon(0x4b7844);
+    this.sconceBulbMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
   }
 
   private brick(style: number): THREE.MeshToonMaterial {
@@ -272,6 +280,222 @@ export class FacadeKit {
       m.clone().multiply(T(bx, by, zBase + 0.48)).decompose(bladeMesh.position, bladeMesh.quaternion, bladeMesh.scale);
       bladeMesh.castShadow = true;
       this.group.add(bladeMesh);
+    }
+  }
+
+  /** Wall-mounted wrought-iron lantern sconce with a warm glowing glass core. */
+  private addSconce(m: THREE.Matrix4, x: number, y: number, zBase: number): void {
+    const T = (dx: number, dy: number, dz: number) => m.clone().multiply(new THREE.Matrix4().makeTranslation(dx, dy, dz));
+    const im = this.ironMat;
+    // backplate + horizontal bracket arm
+    this.trim(im, 0.14, 0.24, 0.04, T(x, y, zBase + 0.02));
+    this.trim(im, 0.045, 0.045, 0.22, T(x, y + 0.04, zBase + 0.13));
+    // lantern cap, base, and warm glowing core
+    this.trim(im, 0.2, 0.05, 0.2, T(x, y + 0.01, zBase + 0.24));
+    this.trim(im, 0.14, 0.04, 0.14, T(x, y - 0.22, zBase + 0.24));
+    this.trim(this.sconceBulbMat, 0.13, 0.19, 0.13, T(x, y - 0.105, zBase + 0.24));
+    // finial tip
+    this.trim(im, 0.05, 0.06, 0.05, T(x, y + 0.06, zBase + 0.24));
+  }
+
+  /** Sloped fabric awning with front valance and iron support arms. */
+  private addAwning(m: THREE.Matrix4, x: number, y: number, zBase: number, w: number, depth: number, colorIdx: number, striped = true): void {
+    const one = new THREE.Vector3(1, 1, 1);
+    const slope = 0.36;
+    const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(slope, 0, 0));
+    const stripes = Math.max(2, Math.round(w / 0.48));
+    const sw = w / stripes;
+    const matA = this.awningMats[colorIdx % this.awningMats.length];
+    const matB = this.awningMats[(colorIdx + 4) % this.awningMats.length];
+    const drop = Math.sin(slope) * depth;
+    const proj = Math.cos(slope) * depth;
+    for (let k = 0; k < stripes; k++) {
+      const mat = striped && k % 2 === 1 ? matB : matA;
+      const sx = x - w / 2 + (k + 0.5) * sw;
+      // sloped canopy strip
+      const canopy = new THREE.Matrix4().compose(new THREE.Vector3(sx, y - drop * 0.5, zBase + proj * 0.5), tilt, one);
+      this.trim(mat, sw + 0.005, 0.07, depth, m.clone().multiply(canopy));
+      // front vertical valance flap
+      this.trim(mat, sw + 0.005, 0.18, 0.04, m.clone().multiply(new THREE.Matrix4().makeTranslation(sx, y - drop - 0.09, zBase + proj)));
+    }
+    // iron support arms on each side
+    for (const side of [-1, 1]) {
+      const ax = x + side * (w / 2 - 0.06);
+      this.trim(this.ironMat, 0.04, 0.04, proj, m.clone().multiply(new THREE.Matrix4().makeTranslation(ax, y - drop, zBase + proj * 0.5)));
+    }
+  }
+
+  /** Classic wrought-iron fire escape: cantilevered landings per upper storey, zig-zag stairs, and a drop ladder. */
+  private addFireEscape(m: THREE.Matrix4, zBase: number, startY: number, storeys: number, storeyH: number, width: number): void {
+    if (storeys < 2) return;
+    const im = this.ironMat;
+    const one = new THREE.Vector3(1, 1, 1);
+    const D = 1.15; // projection from wall
+    const RH = 0.95; // railing height
+    const T = (dx: number, dy: number, dz: number) => m.clone().multiply(new THREE.Matrix4().makeTranslation(dx, dy, dz));
+
+    for (let f = 0; f < storeys; f++) {
+      const y = startY + f * storeyH;
+      // cantilevered deck frame + slatted bars
+      this.trim(im, width, 0.08, 0.08, T(0, y, zBase + D));
+      this.trim(im, width, 0.08, 0.08, T(0, y, zBase + 0.06));
+      for (const sx of [-1, 1]) {
+        this.trim(im, 0.08, 0.08, D, T(sx * (width / 2), y, zBase + D / 2));
+        // diagonal support brace underneath
+        const brace = new THREE.Matrix4().compose(
+          new THREE.Vector3(sx * (width / 2 - 0.1), y - 0.38, zBase + D * 0.45),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.68, 0, 0)),
+          one,
+        );
+        this.trim(im, 0.06, 0.06, 1.15, m.clone().multiply(brace));
+      }
+      const slats = Math.max(3, Math.floor(width / 0.38));
+      for (let k = 1; k < slats; k++) {
+        const sx = -width / 2 + (width * k) / slats;
+        this.trim(im, 0.04, 0.05, D - 0.08, T(sx, y, zBase + D / 2));
+      }
+
+      // front & side railings
+      this.trim(im, width, 0.05, 0.05, T(0, y + RH, zBase + D));
+      this.trim(im, width, 0.035, 0.035, T(0, y + RH * 0.5, zBase + D));
+      for (const sx of [-1, 1]) {
+        this.trim(im, 0.05, 0.05, D, T(sx * (width / 2), y + RH, zBase + D / 2));
+        this.trim(im, 0.05, RH, 0.05, T(sx * (width / 2), y + RH / 2, zBase + D));
+      }
+      const pickets = Math.max(4, Math.floor(width / 0.28));
+      for (let k = 1; k < pickets; k++) {
+        const px = -width / 2 + (width * k) / pickets;
+        this.trim(im, 0.025, RH, 0.025, T(px, y + RH / 2, zBase + D));
+      }
+
+      // zig-zag iron stairs up to next storey
+      if (f < storeys - 1) {
+        const dir = f % 2 === 0 ? 1 : -1;
+        const x0 = -dir * (width * 0.34);
+        const x1 = dir * (width * 0.34);
+        const spanX = x1 - x0;
+        const len = Math.hypot(spanX, storeyH);
+        const ang = Math.atan2(storeyH, spanX);
+        const midX = (x0 + x1) / 2;
+        const midY = y + storeyH / 2;
+        const stairZ = zBase + D * 0.58;
+        const qStair = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, ang));
+        for (const sz of [-0.26, 0.26]) {
+          const st = new THREE.Matrix4().compose(new THREE.Vector3(midX, midY, stairZ + sz), qStair, one);
+          this.trim(im, len, 0.1, 0.04, m.clone().multiply(st));
+          // handrail above outer stringer
+          if (sz > 0) {
+            const hr = new THREE.Matrix4().compose(new THREE.Vector3(midX, midY + 0.85, stairZ + sz), qStair, one);
+            this.trim(im, len, 0.04, 0.04, m.clone().multiply(hr));
+          }
+        }
+        const steps = 8;
+        for (let s = 1; s < steps; s++) {
+          const frac = s / steps;
+          this.trim(im, 0.22, 0.04, 0.52, T(x0 + spanX * frac, y + storeyH * frac, stairZ));
+        }
+      }
+    }
+
+    // drop ladder hanging from the lowest landing
+    const ladH = Math.min(2.6, Math.max(1.4, startY - 1.4));
+    const ladX = width * 0.3;
+    const ladZ = zBase + D + 0.08;
+    for (const sx of [-0.2, 0.2]) {
+      this.trim(im, 0.04, ladH, 0.04, T(ladX + sx, startY - ladH / 2 + 0.2, ladZ));
+    }
+    const rungs = Math.max(4, Math.floor(ladH / 0.34));
+    for (let r = 0; r < rungs; r++) {
+      this.trim(im, 0.42, 0.03, 0.03, T(ladX, startY - ladH + 0.3 + r * (ladH / rungs), ladZ));
+    }
+  }
+
+  /** Ground-level sidewalk café patio: low deck, iron enclosure, bistro tables, chairs, and optional umbrella. */
+  private addCafePatio(
+    m: THREE.Matrix4,
+    zBase: number,
+    w: number,
+    depth: number,
+    awningIdx: number,
+    rand: () => number,
+    addBox?: (lx: number, lz: number, bw: number, bd: number, h: number) => void,
+  ): void {
+    const T = (dx: number, dy: number, dz: number) => m.clone().multiply(new THREE.Matrix4().makeTranslation(dx, dy, dz));
+    const deckH = 0.12;
+    const railH = 0.88;
+    // wooden patio platform
+    this.trim(this.woodMat, w, deckH, depth, T(0, deckH / 2, zBase + depth / 2));
+    addBox?.(0, zBase + depth / 2, w, depth, deckH);
+
+    // low iron perimeter railing with a central entrance gap
+    const gap = Math.min(1.5, w * 0.28);
+    const runW = (w - gap) / 2;
+    const im = this.ironMat;
+    if (runW > 0.3) {
+      for (const side of [-1, 1]) {
+        const rx = side * (gap / 2 + runW / 2);
+        this.trim(im, runW, 0.05, 0.05, T(rx, deckH + railH, zBase + depth - 0.04));
+        this.trim(im, runW, 0.04, 0.04, T(rx, deckH + railH * 0.45, zBase + depth - 0.04));
+        this.trim(im, 0.07, railH, 0.07, T(side * (gap / 2), deckH + railH / 2, zBase + depth - 0.04));
+        this.trim(im, 0.07, railH, 0.07, T(side * (w / 2 - 0.04), deckH + railH / 2, zBase + depth - 0.04));
+        // side rails back to wall
+        this.trim(im, 0.05, 0.05, depth, T(side * (w / 2 - 0.04), deckH + railH, zBase + depth / 2));
+        this.trim(im, 0.04, 0.04, depth, T(side * (w / 2 - 0.04), deckH + railH * 0.45, zBase + depth / 2));
+      }
+    }
+
+    // 1 or 2 bistro table sets (table + 2 chairs + occasional umbrella)
+    const tableXs = w >= 4.4 ? [-w * 0.28, w * 0.28] : [w * 0.22];
+    const umbMat = this.awningMats[awningIdx % this.awningMats.length];
+    for (const tx of tableXs) {
+      const tz = zBase + depth * 0.52;
+      // table pedestal + top
+      this.trim(im, 0.08, 0.72, 0.08, T(tx, deckH + 0.36, tz));
+      this.trim(im, 0.42, 0.04, 0.42, T(tx, deckH + 0.02, tz));
+      this.trim(this.woodMat, 0.78, 0.06, 0.78, T(tx, deckH + 0.74, tz));
+      addBox?.(tx, tz, 0.78, 0.78, deckH + 0.77);
+      // two chairs flanking the table
+      for (const cx of [-0.62, 0.62]) {
+        this.trim(this.woodMat, 0.4, 0.05, 0.4, T(tx + cx, deckH + 0.44, tz));
+        this.trim(im, 0.05, 0.44, 0.38, T(tx + cx + (cx > 0 ? 0.18 : -0.18), deckH + 0.22, tz));
+        this.trim(this.woodMat, 0.05, 0.44, 0.4, T(tx + cx + (cx > 0 ? 0.18 : -0.18), deckH + 0.68, tz));
+      }
+      // patio umbrella on ~50% of tables
+      if (rand() < 0.5) {
+        this.trim(im, 0.05, 2.1, 0.05, T(tx, deckH + 1.05, tz));
+        this.trim(umbMat, 1.7, 0.12, 1.7, T(tx, deckH + 2.12, tz));
+        this.trim(umbMat, 1.1, 0.14, 1.1, T(tx, deckH + 2.24, tz));
+      }
+    }
+  }
+
+  /** Upper-storey projecting patio / balcony with stone slab, iron railing, and planter box. */
+  private addBalconyPatio(m: THREE.Matrix4, x: number, y: number, zBase: number, w: number, depth: number, rand: () => number): void {
+    const T = (dx: number, dy: number, dz: number) => m.clone().multiply(new THREE.Matrix4().makeTranslation(dx, dy, dz));
+    const RH = 0.95;
+    const im = this.ironMat;
+    // stone slab + corbel brackets
+    this.trim(this.stoneMat, w, 0.18, depth, T(x, y, zBase + depth / 2));
+    for (const sx of [-1, 1]) {
+      this.trim(this.stoneMat, 0.18, 0.26, depth * 0.7, T(x + sx * (w / 2 - 0.22), y - 0.2, zBase + depth * 0.35));
+    }
+    // iron railing
+    this.trim(im, w, 0.05, 0.05, T(x, y + 0.09 + RH, zBase + depth - 0.05));
+    this.trim(im, w, 0.035, 0.035, T(x, y + 0.09 + RH * 0.45, zBase + depth - 0.05));
+    for (const sx of [-1, 1]) {
+      this.trim(im, 0.05, 0.05, depth, T(x + sx * (w / 2 - 0.05), y + 0.09 + RH, zBase + depth / 2));
+      this.trim(im, 0.06, RH, 0.06, T(x + sx * (w / 2 - 0.05), y + 0.09 + RH / 2, zBase + depth - 0.05));
+    }
+    const bars = Math.max(4, Math.floor(w / 0.26));
+    for (let k = 1; k < bars; k++) {
+      const bx = x - w / 2 + (w * k) / bars;
+      this.trim(im, 0.025, RH, 0.025, T(bx, y + 0.09 + RH / 2, zBase + depth - 0.05));
+    }
+    // terracotta planter box with greenery
+    if (rand() < 0.75) {
+      const px = x + (rand() < 0.5 ? -w * 0.24 : w * 0.24);
+      this.trim(this.terracottaMat, 0.65, 0.28, 0.28, T(px, y + 0.23, zBase + depth - 0.24));
+      this.trim(this.foliageMat, 0.58, 0.24, 0.24, T(px, y + 0.46, zBase + depth - 0.24));
     }
   }
 
@@ -386,11 +610,10 @@ export class FacadeKit {
         this.addShopSign(m, 5.2, 0.1, name, rand);
 
         const a = Math.floor(rand() * this.awningMats.length);
-        const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.32, 0, 0));
-        for (let k = 0; k < 6; k++) {
-          const mat = this.awningMats[(a + (k % 2 ? 4 : 0)) % this.awningMats.length];
-          const local = new THREE.Matrix4().compose(new THREE.Vector3((k - 2.5) * 0.5, 3.0, 0.7), tilt, one);
-          this.trim(mat, 0.5, 0.08, 1.4, m.clone().multiply(local));
+        this.addAwning(m, 0, 3.05, 0.1, 6.2, 1.45, a, true);
+        for (const sx of [-1.18, 1.18]) this.addSconce(m, sx, 2.35, 0.1);
+        if (rand() < 0.4) {
+          this.addCafePatio(m, 0.25, 5.8, 2.0, a, rand);
         }
       } else if (rand() < 0.8) {
         // ---- mural on the plinth of the side walls, in the widest gap between drainpipes ----
@@ -522,6 +745,10 @@ export class FacadeKit {
       }
 
       // windows on every upper storey (not on shared walls)
+      const faceAwning = !s.party[i] && !s.alley[i] && rand() < 0.32;
+      const faceAwningColor = Math.floor(rand() * this.awningMats.length);
+      const faceAwningStriped = rand() < 0.65;
+      let hasFireEscape = false;
       if (!s.party[i] && L > 2.5) {
         const cols = Math.max(1, Math.floor((L - 1.0) / PITCH_X));
         for (let f = 0; f < Math.max(0, nUpper); f++) {
@@ -536,6 +763,9 @@ export class FacadeKit {
             this.sillXf.push(m.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, -WIN_H / 2 - 0.08, 0.12 * depth + 0.08), new THREE.Quaternion(), new THREE.Vector3(1, 1, depth))));
             const roll = rand();
             this.thr.push(roll < 0.07 ? -1 : roll < 0.7 ? rand() : 9);
+            if (faceAwning && (f === 0 || rand() < 0.55)) {
+              this.addAwning(m, 0, WIN_H / 2 + 0.06, 0.04, WIN_W + 0.35, 0.9, faceAwningColor, faceAwningStriped);
+            }
           }
         }
         // raised-basement windows on residential ground floors
@@ -544,6 +774,37 @@ export class FacadeKit {
             const along = L / 2 + (c - (cols - 1) / 2) * PITCH_X;
             const m = new THREE.Matrix4().compose(new THREE.Vector3(a[0] + dxn * along, s.baseY + 0.9, a[1] + dzn * along), q, one);
             this.trim(this.frameMat, 0.9, 0.5, 0.1, m.clone().multiply(T(0, 0, 0.14)));
+          }
+        }
+
+        // fire escapes on multi-storey non-party walls (prefer alleys and side walls, occasional street)
+        if (nUpper >= 2 && L >= 4.8 && rand() < (s.alley[i] ? 0.65 : s.street[i] ? 0.25 : 0.45)) {
+          const feW = Math.min(3.4, L - 1.4);
+          const feAlong = L / 2 + (rand() - 0.5) * Math.max(0, L - feW - 1.6) * 0.5;
+          if (!pipeAt.some((p) => Math.abs(p - feAlong) < feW / 2 + 0.6)) {
+            const feM = new THREE.Matrix4().compose(new THREE.Vector3(a[0] + dxn * feAlong, s.baseY, a[1] + dzn * feAlong), q, one);
+            this.addFireEscape(feM, 0.02, plinthH + 0.2, Math.min(nUpper, 5), STOREY, feW);
+            hasFireEscape = true;
+          }
+        }
+
+        // upper-storey residential balcony patios (when face has no fire escape)
+        if (!hasFireEscape && s.ground === 'res' && !s.alley[i] && nUpper >= 1 && L >= 5.0 && rand() < 0.42) {
+          const balW = Math.min(3.2, L - 1.6);
+          const balM = new THREE.Matrix4().compose(new THREE.Vector3(a[0] + dxn * (L / 2), s.baseY, a[1] + dzn * (L / 2)), q, one);
+          for (let f = 0; f < Math.min(nUpper, 4); f++) {
+            this.addBalconyPatio(balM, 0, plinthH + f * STOREY + 0.15, 0.02, balW, 1.15, rand);
+          }
+        }
+
+        // wall sconces along non-party alley / side walls
+        if (L >= 6.0 && !s.street[i] && rand() < 0.6) {
+          const count = L >= 12 ? 2 : 1;
+          for (let k = 0; k < count; k++) {
+            const along = ((k + 0.5) / count) * L;
+            if (pipeAt.some((p) => Math.abs(p - along) < 0.8)) continue;
+            const sm = new THREE.Matrix4().compose(new THREE.Vector3(a[0] + dxn * along, s.baseY, a[1] + dzn * along), q, one);
+            this.addSconce(sm, 0, 2.55, 0.1);
           }
         }
       }
@@ -578,10 +839,21 @@ export class FacadeKit {
           const sw = Math.min(L - 0.6, sides.length === 2 ? 5.2 : 3.6);
           this.addShopSign(m, sw, push, name, rand);
           const a0 = Math.floor(rand() * this.awningMats.length);
-          const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.32, 0, 0));
-          for (let k = 0; k < 6; k++) {
-            const mat = this.awningMats[(a0 + (k % 2 ? 4 : 0)) % this.awningMats.length];
-            this.trim(mat, 0.5, 0.08, 1.4, m.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3((k - 2.5) * 0.5, 3.0, push + 0.6), tilt, one)));
+          const awW = Math.min(L - 0.8, sides.length === 2 ? 6.4 : sides.length === 1 ? 4.8 : 3.2);
+          this.addAwning(m, 0, 3.05, push, awW, 1.45, a0, true);
+          // wall sconces flanking the shop door
+          for (const sx of [-1.18, 1.18]) this.addSconce(m, sx, 2.35, push);
+          // sidewalk café patio on ~40% of wider storefronts
+          if (L >= 7.5 && rand() < 0.42) {
+            const patioW = Math.min(L - 1.2, sides.length === 2 ? 6.2 : 4.6);
+            const patioBox = (lx: number, lz: number, bw: number, bd: number, h: number): void => {
+              const c = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([sx, sz]) => {
+                const v = new THREE.Vector3(lx + (sx * bw) / 2, 0, lz + (sz * bd) / 2).applyMatrix4(m);
+                return [v.x, v.z] as [number, number];
+              });
+              solid(c, s.baseY + h);
+            };
+            this.addCafePatio(m, push + 0.15, patioW, 2.1, a0, rand, patioBox);
           }
         } else {
           // residential: a stoop. A landing at the door, three treads down, stepped cheek walls and iron rails.
@@ -589,6 +861,7 @@ export class FacadeKit {
           const surround = this.stepMat;
           // door, framed in stone, with a transom, panels, a knob and a little canopy
           this.trim(surround, 2.3, 3.0, 0.14, Lm(0, plinthH + 1.5, push + 0.03));
+          for (const sx of [-1.28, 1.28]) this.addSconce(m, sx, plinthH + 2.05, push);
           this.trim(this.frameMat, 1.34, 2.34, 0.1, Lm(0, plinthH + 1.2, push + 0.1));
           this.trim(doorMat, 1.2, 2.2, 0.14, Lm(0, plinthH + 1.1, push + 0.14));
           for (const py of [0.62, 1.6]) this.trim(this.frameMat, 0.84, 0.7, 0.05, Lm(0, plinthH + py, push + 0.22));

@@ -5,13 +5,14 @@ import { blocked as boxBlocked, groundAt, pushOut, type Box } from './physics';
 export interface Poly {
   pts: [number, number][]; // positive winding: outward normal of edge a->b is (dz, -dx)
   top: number; // absolute roof height
+  bottom?: number; // optional underside height for elevated decks/platforms/stairs
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
 }
 
-export function makePoly(pts: [number, number][], top: number): Poly {
+export function makePoly(pts: [number, number][], top: number, bottom?: number): Poly {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const [x, z] of pts) {
     minX = Math.min(minX, x);
@@ -19,7 +20,7 @@ export function makePoly(pts: [number, number][], top: number): Poly {
     minZ = Math.min(minZ, z);
     maxZ = Math.max(maxZ, z);
   }
-  return { pts, top, minX, maxX, minZ, maxZ };
+  return { pts, top, bottom, minX, maxX, minZ, maxZ };
 }
 
 export function inPoly(pts: [number, number][], x: number, z: number): boolean {
@@ -140,6 +141,7 @@ export class CityCollider implements Collider {
     for (let iter = 0; iter < 2; iter++) {
       for (const p of this.near(pos.x, pos.z)) {
         if (p.top <= pos.y + step) continue;
+        if (p.bottom !== undefined && pos.y + 0.35 < p.bottom) continue;
         if (pos.x < p.minX - r || pos.x > p.maxX + r || pos.z < p.minZ - r || pos.z > p.maxZ + r) continue;
         const pts = p.pts;
         let best = Infinity, bx = 0, bz = 0, nx = 0, nz = 0;
@@ -179,7 +181,7 @@ export class CityCollider implements Collider {
     for (let i = 1; i < N; i++) {
       const x = ax + ((bx - ax) * i) / N, z = az + ((bz - az) * i) / N;
       const g = this.terrainFn(x, z);
-      for (const p of this.near(x, z)) if (p.top > g + minTop && inPoly(p.pts, x, z)) return true;
+      for (const p of this.near(x, z)) if ((p.bottom === undefined || p.bottom < g + minTop) && p.top > g + minTop && inPoly(p.pts, x, z)) return true;
     }
     return boxBlocked(ax, az, bx, bz, this.boxes, minTop);
   }
@@ -187,6 +189,7 @@ export class CityCollider implements Collider {
   solidAt(x: number, y: number, z: number, margin: number): boolean {
     if (y < this.terrainFn(x, z) + this.slab(x, z) + 0.12) return true;
     for (const p of this.near(x, z)) {
+      if (p.bottom !== undefined && y < p.bottom - margin) continue;
       if (y < p.top + margin && x > p.minX - margin && x < p.maxX + margin && z > p.minZ - margin && z < p.maxZ + margin) {
         if (inPoly(p.pts, x, z)) return true;
         // within `margin` of a wall
