@@ -46,7 +46,11 @@ const SQ = { x0: LX[MID - 1] + widthOf(MID - 1) / 2, x1: LX[MID + 1] - widthOf(M
 const inSquare = (x, z) => x > SQ.x0 && x < SQ.x1 && z > SQ.z0 && z < SQ.z1;
 
 const MARGIN = 45;
-const X0 = LX[0] - MARGIN, X1 = LX[N] + MARGIN, Z0 = LZ[0] - MARGIN, Z1 = LZ[N] + MARGIN;
+const RURAL_X = [-660, -495]; // west rural N-S roads (County Line Rd, Barnaby Lane)
+const RURAL_NS_NAMES = ['County Line Road', 'Barnaby Lane'];
+const SUBURB_X = [480, 660]; // east suburban N-S roads (Meadowbrook Ave, Eastgate Rd)
+const SUBURB_NS_NAMES = ['Meadowbrook Avenue', 'Eastgate Road'];
+const X0 = RURAL_X[0] - MARGIN, X1 = SUBURB_X[SUBURB_X.length - 1] + MARGIN, Z0 = LZ[0] - MARGIN, Z1 = LZ[N] + MARGIN;
 
 // ------------------------------------------------------------------ the river
 const RIVER_HALF = 16;
@@ -58,7 +62,12 @@ const RIVERWALK = 4.6; // quay edge -> riverwalk centreline
 const RIVER_WATER = -2.1, RIVER_FLOOR = -3.6; // relative to the bank
 // each N-S street crosses on a bridge: the river is cut there, so the street and its sidewalks stay on solid ground
 const BRIDGE_HALF = (i) => walkOff(i) + 2.2;
-const onBridge = (x, pad = 0) => LX.some((lx, i) => Math.abs(x - lx) < BRIDGE_HALF(i) + pad);
+const ALL_BRIDGES = [
+  ...RURAL_X.map((x, i) => ({ x, half: 9.5, cut: 10.5, name: RURAL_NS_NAMES[i] })),
+  ...LX.map((x, i) => ({ x, half: walkOff(i) + WALK_W / 2 + 0.3, cut: BRIDGE_HALF(i), name: NS_NAMES[i] })),
+  ...SUBURB_X.map((x, i) => ({ x, half: 11.5, cut: 12.5, name: SUBURB_NS_NAMES[i] })),
+].sort((a, b) => a.x - b.x);
+const onBridge = (x, pad = 0) => ALL_BRIDGES.some((b) => Math.abs(x - b.x) < b.cut + pad);
 
 // ------------------------------------------------------------------ the elevated loop
 // the loop runs down the middle of the outermost ring of blocks (over the alleys on the north and south sides)
@@ -117,7 +126,7 @@ for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) if (big(i) && big(j) &
   if (xs[xs.length - 1] < X1) xs.push(X1);
   // split points: both edges of every bridge
   const cuts = [];
-  LX.forEach((lx, i) => cuts.push(lx - BRIDGE_HALF(i), lx + BRIDGE_HALF(i)));
+  ALL_BRIDGES.forEach((b) => cuts.push(b.x - b.cut, b.x + b.cut));
   const spans = [];
   let start = X0;
   for (let k = 0; k < cuts.length; k += 2) {
@@ -130,7 +139,7 @@ for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) if (big(i) && big(j) &
     const sx = [a, ...xs.filter((x) => x > a + 1 && x < b - 1), b];
     water.push([...sx.map((x) => P2(x, bankN(x))), ...[...sx].reverse().map((x) => P2(x, bankS(x)))]);
   }
-  LX.forEach((lx, i) => bridges.push({ x: r2(lx), z0: r2(bankN(lx) - 0.5), z1: r2(bankS(lx) + 0.5), half: r2(walkOff(i) + WALK_W / 2 + 0.3), cut: r2(BRIDGE_HALF(i)), name: NS_NAMES[i] }));
+  ALL_BRIDGES.forEach((b) => bridges.push({ x: r2(b.x), z0: r2(bankN(b.x) - 0.5), z1: r2(bankS(b.x) + 0.5), half: r2(b.half), cut: r2(b.cut), name: b.name }));
 }
 
 // ---- the elevated loop: two tracks, and four stations
@@ -210,12 +219,12 @@ function gasStation(px0, pz0, px1, pz1, g) {
 }
 
 /** The grocery: a big box at the back of its block, its doors facing a parking lot along the south street. */
-function grocery(px0, pz0, px1, pz1) {
+function grocery(px0, pz0, px1, pz1, name = 'FRESH MART') {
   const cx = (px0 + px1) / 2;
   const rect = sortRect(cx - 24, pz0 + 3, cx + 24, pz0 + 33);
   const lot = sortRect(px0 + 2, pz0 + 1, px1 - 2, pz1 - 1);
   reserved.push(lot);
-  stores.push({ kind: 'grocery', name: 'FRESH MART', rect, door: 's', lot, stalls: sortRect(px0 + 6, rect[3] + 9, px1 - 6, pz1 - 4) });
+  stores.push({ kind: 'grocery', name, rect, door: 's', lot, stalls: sortRect(px0 + 6, rect[3] + 9, px1 - 6, pz1 - 4) });
 }
 
 /** the sidewalk ring round a block; extra vertices (where paths join it) are passed per side */
@@ -421,6 +430,164 @@ for (let bi = 0; bi < N; bi++) {
   }
 }
 
+// ------------------------------------------------------------------ WEST RURAL AREA
+// Country roads, cornfields, farmhouses and red barns west of Mill Avenue (x = -660 .. -330)
+{
+  const RW = 9.5; // two-lane country road
+  const ruralZ = [LZ[1], LZ[3], LZ[5]]; // -220, 0, +270
+  const ruralEWNames = ['County Road 12', 'Old Mill Road', 'Riverbend Road'];
+  const ruralXs = [...RURAL_X, LX[0]]; // [-660, -495, -330]
+
+  // E-W country roads
+  for (let r = 0; r < ruralZ.length; r++) {
+    const z = ruralZ[r];
+    for (let i = 0; i + 1 < ruralXs.length; i++) {
+      road('unclassified', ruralEWNames[r], RW, [P2(ruralXs[i], z), P2(ruralXs[i + 1], z)]);
+    }
+  }
+  // N-S country roads (from LZ[0] to LZ[N], crossing the river on bridges)
+  const ruralZStops = [LZ[0], LZ[1], LZ[3], LZ[5], LZ[N]];
+  for (let i = 0; i < RURAL_X.length; i++) {
+    const x = RURAL_X[i];
+    for (let j = 0; j + 1 < ruralZStops.length; j++) {
+      road('unclassified', RURAL_NS_NAMES[i], RW, [P2(x, ruralZStops[j]), P2(x, ruralZStops[j + 1])]);
+    }
+  }
+
+  // Helper: place a farmstead (driveway + farmhouse + big red barn + shed + trees)
+  const addFarmstead = (fx, fz, roadZ) => {
+    const dir = fz > roadZ ? 1 : -1;
+    // gravel/service driveway from road to farmyard
+    road('service', '', 4.2, [P2(fx, roadZ), P2(fx, fz - dir * 10)]);
+    // farmhouse (2-storey)
+    addBuilding('farmhouse', 2, fx - 14, fz - 6, fx - 2, fz + 6);
+    // big red barn
+    addBuilding('barn', 2, fx + 5, fz - 9, fx + 23, fz + 9);
+    // small equipment shed
+    addBuilding('garage', 1, fx - 12, fz + dir * 10, fx - 4, fz + dir * 16);
+    // windbreak trees around the farmstead
+    for (let k = 0; k < 7; k++) {
+      trees.push(P2(fx + between(-22, 28), fz + dir * between(14, 24)));
+    }
+  };
+
+  // 5 farmsteads along the country roads
+  addFarmstead(-412, -255, LZ[1]);
+  addFarmstead(-578, -185, LZ[1]);
+  addFarmstead(-412, -35, LZ[3]);
+  addFarmstead(-578, 35, LZ[3]);
+  addFarmstead(-412, 310, LZ[5]);
+
+  // Cornfield parcels filling the open farmland between roads (avoiding river & farmsteads)
+  const cornfields = [
+    [-646, -320, -509, -234],
+    [-481, -320, -348, -280],
+    [-646, -150, -509, -14],
+    [-481, -206, -348, -64],
+    [-646, 68, -509, 152],
+    [-481, 14, -348, 155],
+    [-646, 284, -509, 372],
+    [-481, 336, -348, 372],
+  ];
+  for (const [x0, z0, x1, z1] of cornfields) {
+    parks.push({ k: 'cornfield', p: rect(x0, z0, x1, z1) });
+  }
+}
+
+// ------------------------------------------------------------------ EAST SUBURBAN AREA
+// Cul-de-sacs, suburban homes, strip malls, a second grocery store and another gas station (x = +330 .. +660)
+{
+  const SW = 12; // suburban collector width
+  const subXs = [LX[N], ...SUBURB_X]; // [330, 480, 660]
+  const subZ = [LZ[0], LZ[2], LZ[3], LZ[5], LZ[N]]; // -330, -110, 0, +270, +380
+  const subEWNames = ['Cedar Parkway', 'Hickory Lane', 'Oakridge Boulevard', 'Willow Drive', 'Juniper Way'];
+
+  // E-W suburban roads
+  for (let r = 0; r < subZ.length; r++) {
+    const z = subZ[r];
+    for (let i = 0; i + 1 < subXs.length; i++) {
+      road(r === 2 ? 'secondary' : 'residential', subEWNames[r], r === 2 ? 14 : SW, [P2(subXs[i], z), P2(subXs[i + 1], z)]);
+    }
+  }
+  // N-S suburban avenues (crossing the river on bridges)
+  for (let i = 0; i < SUBURB_X.length; i++) {
+    const x = SUBURB_X[i];
+    for (let j = 0; j + 1 < subZ.length; j++) {
+      road(i === 0 ? 'secondary' : 'residential', SUBURB_NS_NAMES[i], i === 0 ? 14 : SW, [P2(x, subZ[j]), P2(x, subZ[j + 1])]);
+    }
+  }
+  // traffic signals on Meadowbrook Ave
+  for (const z of [LZ[2], LZ[3], LZ[5]]) signals.push(P2(SUBURB_X[0], z));
+
+  // ---- Second grocery store: VALLEY MARKET (between Ferry Ave and Meadowbrook Ave, north of Hickory Ln)
+  grocery(LX[N] + 16, LZ[1] + 10, SUBURB_X[0] - 16, LZ[2] - 10, 'VALLEY MARKET');
+
+  // ---- Another gas station: MEADOW FUEL (SE corner of Meadowbrook Ave & Oakridge Blvd)
+  gasStation(SUBURB_X[0] + 12, LZ[3] + 12, SUBURB_X[1] - 12, LZ[3] + 60, { sx: -1, sz: -1, name: 'MEADOW FUEL' });
+
+  // ---- Two strip malls with parking lots along Oakridge Blvd (z = 0)
+  const addStripMall = (x0, x1, zFront, dir, names) => {
+    // paved parking lot in front
+    const lotZ0 = Math.min(zFront, zFront + dir * 24), lotZ1 = Math.max(zFront, zFront + dir * 24);
+    footway([P2((x0 + x1) / 2, lotZ0), P2((x0 + x1) / 2, lotZ1)], x1 - x0, 'sidewalk');
+    // connected 1-storey retail row behind parking lot
+    const bZ0 = zFront + dir * 24, bZ1 = bZ0 + dir * 16;
+    const zA = Math.min(bZ0, bZ1), zB = Math.max(bZ0, bZ1);
+    const unitW = (x1 - x0) / names.length;
+    for (let i = 0; i < names.length; i++) {
+      const ux0 = x0 + i * unitW, ux1 = ux0 + unitW - 0.3;
+      if (addBuilding('retail', 1, ux0, zA, ux1, zB, names[i])) {
+        shops.push({ p: P2((ux0 + ux1) / 2, bZ0 - dir * 1.2), name: names[i], kind: 'retail' });
+      }
+    }
+  };
+  addStripMall(LX[N] + 18, SUBURB_X[0] - 18, LZ[3] - 10, -1, ['Suburbia Nails', 'Lucky Wok', 'Oakridge Liquor', 'Rat Shack', 'Dry Clean']);
+  addStripMall(SUBURB_X[0] + 62, SUBURB_X[1] - 18, LZ[3] - 10, -1, ['Dollar Cheese', 'Quick Cuts', 'Pizza Barn', 'Pet Supply']);
+
+  // ---- Suburban cul-de-sacs: dead-end street + circular turnaround + detached homes around the bulb
+  const addCulDeSac = (startX, startZ, dx, dz, len, name) => {
+    const endX = startX + dx * len, endZ = startZ + dz * len;
+    road('residential', name, 8.5, [P2(startX, startZ), P2(endX, endZ)]);
+    // circular turnaround bulb (12-gon loop)
+    const R = 11;
+    const bulb = [];
+    for (let k = 0; k <= 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      bulb.push(P2(endX + Math.cos(a) * R, endZ + Math.sin(a) * R));
+    }
+    road('residential', name, 7.5, bulb);
+    // detached suburban houses ringing the bulb
+    const baseAngle = Math.atan2(dz, dx);
+    for (const off of [-1.85, -1.1, -0.38, 0.38, 1.1, 1.85]) {
+      const a = baseAngle + off;
+      const hx = endX + Math.cos(a) * (R + 14);
+      const hz = endZ + Math.sin(a) * (R + 14);
+      addBuilding('yes', rand() < 0.65 ? 2 : 1, hx - 6.5, hz - 5.5, hx + 6.5, hz + 5.5);
+      trees.push(P2(hx + Math.cos(a) * 9, hz + Math.sin(a) * 9));
+    }
+    // houses lining both sides of the stem
+    const px = -dz, pz = dx;
+    for (let t = 22; t < len - 14; t += 20) {
+      for (const s of [-1, 1]) {
+        const hx = startX + dx * t + px * s * 16;
+        const hz = startZ + dz * t + pz * s * 16;
+        addBuilding('yes', 2, hx - 6, hz - 5.5, hx + 6, hz + 5.5);
+        trees.push(P2(hx - px * s * 8, hz - pz * s * 8));
+      }
+    }
+  };
+
+  // 4 cul-de-sacs in the NE and SE suburban residential pockets
+  addCulDeSac(SUBURB_X[0], -220, 1, 0, 72, 'Maple Court');
+  addCulDeSac(SUBURB_X[1], -220, -1, 0, 56, 'Acorn Circle');
+  addCulDeSac(SUBURB_X[0], 325, 1, 0, 72, 'Birchwood Court');
+  addCulDeSac(LX[N] + 150, 380, 0, -1, 52, 'Clover Place');
+
+  // Lawn greenbelt along the suburban riverbanks
+  parks.push({ k: 'lawn', p: rect(LX[N] + 14, LZ[3] + 55, SUBURB_X[0] - 14, 150) });
+  parks.push({ k: 'lawn', p: rect(SUBURB_X[0] + 60, LZ[3] + 55, SUBURB_X[1] - 14, 150) });
+}
+
 // ---- crosswalks: kerb to kerb at every junction leg, with a short apron from the sidewalk corner to the kerb
 for (let i = 0; i <= N; i++) {
   for (let j = 0; j <= N; j++) {
@@ -456,7 +623,7 @@ const riverBanks = (() => {
   const xs = new Set();
   for (let x = X0; x < X1; x += 2) xs.add(r2(x));
   xs.add(r2(X1));
-  LX.forEach((lx, i) => { xs.add(r2(lx - BRIDGE_HALF(i))); xs.add(r2(lx + BRIDGE_HALF(i))); });
+  ALL_BRIDGES.forEach((b) => { xs.add(r2(b.x - b.cut)); xs.add(r2(b.x + b.cut)); });
   return [...xs].sort((a, b) => a - b).map((x) => [x, r2(bankN(x)), r2(bankS(x))]);
 })();
 

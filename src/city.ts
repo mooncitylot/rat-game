@@ -442,7 +442,7 @@ const GRASSY = new Set(['square', 'lawn', 'park', 'garden', 'grass', 'village_gr
 const PARK_COLOR: Record<string, number> = {
   square: 0x78a85c, lawn: 0x78a85c, park: 0x78a85c, garden: 0x78a85c, grass: 0x78a85c, village_green: 0x78a85c, recreation_ground: 0x84ad62, dog_park: 0x8cae5e,
   pitch: 0xc9a46a, track: 0xb07a5a, playground: 0xcf9a5a, stadium: 0x9aa39a, sports_centre: 0x9aa39a, cemetery: 0x7aa068,
-  wood: 0x4f8a4a, forest: 0x4f8a4a, scrub: 0x6a9a4a, beach: 0xe3d3a2,
+  wood: 0x4f8a4a, forest: 0x4f8a4a, scrub: 0x6a9a4a, beach: 0xe3d3a2, cornfield: 0x8f7a44,
 };
 
 export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { exag: number }): World {
@@ -761,6 +761,47 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
     group.add(shadowed(new THREE.Mesh(flatPoly(pts, terrain, 0.04), GRASSY.has(p.k) ? grassMat : toon(PARK_COLOR[p.k]))));
   }
 
+  // ---- cornfields: instanced rows of tall stalks + golden tassels ----
+  {
+    const stalks: [number, number, number, number, number][] = []; // [x, y, z, h, rot]
+    const CORN_CAP = 14000;
+    for (const p of data.parks) {
+      if (p.k !== 'cornfield' || p.p.length < 3) continue;
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const [x, z] of p.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+      for (let x = x0 + 2; x <= x1 - 2 && stalks.length < CORN_CAP; x += 2.8) {
+        for (let z = z0 + 2; z <= z1 - 2 && stalks.length < CORN_CAP; z += 2.6) {
+          const jx = x + (rand() - 0.5) * 0.45, jz = z + (rand() - 0.5) * 0.45;
+          stalks.push([jx, terrain.at(jx, jz), jz, 2.1 + rand() * 0.7, rand() * Math.PI * 2]);
+        }
+      }
+    }
+    if (stalks.length) {
+      const stalkGeo = new THREE.ConeGeometry(0.32, 1, 5);
+      stalkGeo.translate(0, 0.5, 0);
+      const tasselGeo = new THREE.ConeGeometry(0.11, 0.35, 4);
+      tasselGeo.translate(0, 0.17, 0);
+      const stalkMesh = new THREE.InstancedMesh(stalkGeo, toon(0x5d8f34), stalks.length);
+      const tasselMesh = new THREE.InstancedMesh(tasselGeo, toon(0xdcb848), stalks.length);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pos = new THREE.Vector3();
+      const up = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < stalks.length; i++) {
+        const [x, y, z, h, rot] = stalks[i];
+        q.setFromAxisAngle(up, rot);
+        pos.set(x, y, z);
+        s.set(1, h, 1);
+        m.compose(pos, q, s);
+        stalkMesh.setMatrixAt(i, m);
+        pos.set(x, y + h - 0.05, z);
+        s.set(1, 1, 1);
+        m.compose(pos, q, s);
+        tasselMesh.setMatrixAt(i, m);
+      }
+      stalkMesh.receiveShadow = true;
+      group.add(stalkMesh, tasselMesh);
+    }
+  }
+
   // ---- buildings ----
   const kit = new FacadeKit(gradient, rand);
   group.add(kit.group);
@@ -866,6 +907,40 @@ export function buildCity(data: CityData, gradient: THREE.DataTexture, opts: { e
         if (name) shopHere = true;
       }
       shopName.push(name);
+    }
+
+    // classic red barn with pitched gable roof & white door trim
+    if (b.t === 'barn') {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const [x, z] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+      const bw = x1 - x0, bd = z1 - z0, wallH = 6.2, peakH = 3.6;
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      const redMat = toon(0xa82824);
+      const roofMat = toon(0x3e4047);
+      const trimMat = toon(0xf5f0e2);
+      const body = shadowed(new THREE.Mesh(new THREE.BoxGeometry(bw, wallH, bd), redMat), true);
+      body.position.set(cx, baseY + wallH / 2, cz);
+      group.add(body);
+      // gable roof prism along Z
+      const roofShape = new THREE.Shape();
+      roofShape.moveTo(-bw / 2 - 0.5, 0);
+      roofShape.lineTo(0, peakH);
+      roofShape.lineTo(bw / 2 + 0.5, 0);
+      roofShape.closePath();
+      const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: bd + 0.8, bevelEnabled: false });
+      roofGeo.translate(0, 0, -(bd + 0.8) / 2);
+      const roof = shadowed(new THREE.Mesh(roofGeo, roofMat), true);
+      roof.position.set(cx, baseY + wallH, cz);
+      group.add(roof);
+      // white barn door frame on front & back
+      for (const sz of [-1, 1]) {
+        const door = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.2, 0.14), trimMat);
+        door.position.set(cx, baseY + 2.1, cz + sz * (bd / 2 + 0.04));
+        group.add(door);
+      }
+      polys.push(makePoly(pts, baseY + wallH + peakH));
+      buildingFootprints.push(pts);
+      return;
     }
 
     // storeys: the generated level count, else a guess by type and size (lots of two- and three-flats)
