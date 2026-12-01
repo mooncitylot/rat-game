@@ -31,10 +31,11 @@ export interface Level {
 }
 
 export interface MoveInput {
-  x: number; // turn    (-1 left .. 1 right)
+  x: number; // turn (rat-relative) or strafe (camera-relative) (-1 left .. 1 right)
   z: number; // forward (-1 back .. 1 forward)
   sprint: boolean;
   jump: boolean;
+  camYaw?: number; // when set (desktop), move & turn relative to camera (GTA-style)
 }
 
 export class Rat {
@@ -264,12 +265,29 @@ export class Rat {
       return;
     }
 
-    // rat-relative steering: x turns, z runs forward (or backs up). The camera follows the facing.
-    const turn = THREE.MathUtils.clamp(input.x, -1, 1);
-    this.yaw -= turn * TURN_RATE * dt;
-    const fwd = THREE.MathUtils.clamp(input.z, -1, 1);
-    const len = Math.abs(fwd);
-    if (len > 0.05) this.back = fwd < 0;
+    let len: number;
+    if (input.camYaw !== undefined) {
+      // camera-relative steering (GTA-style): WASD moves relative to camera, rat turns toward movement direction
+      const fx = -Math.sin(input.camYaw), fz = -Math.cos(input.camYaw);
+      const rx = Math.cos(input.camYaw), rz = -Math.sin(input.camYaw);
+      const mx = rx * input.x + fx * input.z;
+      const mz = rz * input.x + fz * input.z;
+      len = Math.min(1, Math.hypot(mx, mz));
+      this.back = false;
+      if (len > 0.05) {
+        const target = Math.atan2(mx, mz);
+        let dy = target - this.yaw;
+        dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        this.yaw += dy * Math.min(1, dt * 14);
+      }
+    } else {
+      // rat-relative steering (touch / gamepad): x turns, z runs forward (or backs up). The camera follows the facing.
+      const turn = THREE.MathUtils.clamp(input.x, -1, 1);
+      this.yaw -= turn * TURN_RATE * dt;
+      const fwd = THREE.MathUtils.clamp(input.z, -1, 1);
+      len = Math.abs(fwd);
+      if (len > 0.05) this.back = fwd < 0;
+    }
     const top = (input.sprint ? 7.5 : 4.4) * (this.flying ? FLY_SPEED_MULT : 1) * (this.back ? 0.5 : 1); // flying flag is last frame's
     const want = len * top;
     this.speed += (want - this.speed) * Math.min(1, dt * 14); // snappy accel, rat-like

@@ -546,6 +546,7 @@ function frame(now: number) {
   }
   const env = atmo.env;
 
+  const desktopCam = !touch.enabled && !pad.connected;
   rat.update(
     dt,
     {
@@ -553,16 +554,17 @@ function frame(now: number) {
       z: THREE.MathUtils.clamp((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + pad.z + touch.z, -1, 1),
       sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.sprint || touch.sprint,
       jump: keys.has('Space') || pad.jump || touch.jump,
+      camYaw: desktopCam ? camYaw : undefined,
     },
     level,
   );
-  // ---- auto-orient: ease the camera round behind the way the rat faces (mobile/touch only) ----
+  // ---- auto-orient: ease the camera round behind the way the rat faces (touch / gamepad only; desktop uses free GTA mouse camera) ----
   {
     const behind = rat.yaw + Math.PI;
     let d = behind - camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
     if (camSnap) camYaw = behind;
-    else if (touch.enabled && (lookHold -= realDt) <= 0) camYaw += d * (1 - Math.exp(-realDt * 4));
+    else if (!desktopCam && (lookHold -= realDt) <= 0) camYaw += d * (1 - Math.exp(-realDt * 4));
   }
   if (rat.jumped) {
     rat.jumped = false;
