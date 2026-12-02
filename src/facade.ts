@@ -733,11 +733,18 @@ export class FacadeKit {
         if (y < roofY - 1.5) stoneBand(a, b, y, 0.16, 0.18, 0.1); // storey break
       }
 
-      // drainpipes on alley walls: the rat's way up
+      // drainpipes on all exterior walls: the rat's way up
       const pipeAt: number[] = [];
-      if (s.alley[i] && L > 5) {
-        const count = L > 11 ? 2 : 1;
-        for (let k = 0; k < count; k++) pipeAt.push(((k + 0.5) / count) * L + (rand() - 0.5) * (L / count) * 0.5);
+      if (!s.party[i] && L > 3.5) {
+        if (s.alley[i]) {
+          const count = Math.max(1, Math.floor(L / 6));
+          for (let k = 0; k < count; k++) pipeAt.push(((k + 0.5) / count) * L + (rand() - 0.5) * (L / count) * 0.4);
+        } else {
+          // street/side facades: pipes near corners (and mid-wall on long fronts) so windows stay clean
+          pipeAt.push(0.55);
+          if (L > 8) pipeAt.push(L - 0.55);
+          if (L > 18) pipeAt.push(L * 0.5);
+        }
         for (const along of pipeAt) {
           const px = a[0] + dxn * along + nx * 0.12, pz = a[1] + dzn * along + nz * 0.12;
           result.pipes.push({ x: px, z: pz, nx, nz, top: roofY });

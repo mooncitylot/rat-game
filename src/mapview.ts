@@ -2,20 +2,34 @@ import type { World } from './world';
 
 type Pt = [number, number];
 
-/** Full-screen city map: click anywhere (or a place button) to teleport. North is up. */
+export interface FastTravelExit {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Full-screen city map (read-only via M, or exit-picker via Rat HQ pipe). North is up. */
 export class MapView {
   readonly el = document.createElement('div');
   private cv = document.createElement('canvas');
   private ctx = this.cv.getContext('2d')!;
   private base = document.createElement('canvas');
+  private titleEl: HTMLElement;
+  private listEl: HTMLElement;
   private W = 1200;
   private H = 720;
   private hover: Pt | null = null;
+  private exits: readonly FastTravelExit[] = [];
+  private onPickExit: ((exit: FastTravelExit) => void) | null = null;
   open = false;
 
-  constructor(private map: NonNullable<World['map']>, onGo: (x: number, z: number) => void) {
+  constructor(private map: NonNullable<World['map']>, _onGo?: (x: number, z: number) => void) {
     this.el.id = 'map';
-    this.el.innerHTML = '<div class="mp"><div class="mt">CITY MAP <span>click to teleport · M or ESC to close</span></div><div class="mb"></div><div class="mpl"></div></div>';
+    this.el.innerHTML = '<div class="mp"><div class="mt">CITY MAP <span>M or ESC to close</span></div><div class="mb"></div><div class="mpl"></div></div>';
+    this.titleEl = this.el.querySelector('.mt')!;
+    this.listEl = this.el.querySelector('.mpl')!;
     const box = this.el.querySelector('.mb')!;
     box.appendChild(this.cv);
     const b = map.bounds;
@@ -23,24 +37,56 @@ export class MapView {
     this.cv.width = this.base.width = this.W;
     this.cv.height = this.base.height = this.H;
     this.el.style.setProperty('--ar', String(this.W / this.H)); // the CSS sizes the canvas to fit the screen with this
-    const list = this.el.querySelector('.mpl')!;
-    for (const p of map.places) {
-      const b = document.createElement('button');
-      b.textContent = p.name;
-      b.onclick = (e) => {
-        e.stopPropagation();
-        onGo(p.x, p.z);
-      };
-      list.appendChild(b);
-    }
     this.cv.addEventListener('mousemove', (e) => (this.hover = this.toWorld(e)));
     this.cv.addEventListener('mouseleave', () => (this.hover = null));
     this.cv.addEventListener('click', (e) => {
+      if (!this.onPickExit) return;
       const w = this.toWorld(e);
-      if (w) onGo(w[0], w[1]);
+      if (!w) return;
+      const hit = this.nearestExit(w[0], w[1]);
+      if (hit) {
+        const cb = this.onPickExit;
+        this.setOpen(false);
+        cb(hit);
+      }
     });
     document.body.appendChild(this.el);
     this.paintBase();
+  }
+
+  private nearestExit(wx: number, wz: number): FastTravelExit | null {
+    const [cx, cy] = this.px(wx, wz);
+    let best: FastTravelExit | null = null;
+    let bestD = 36; // max click radius in canvas pixels
+    for (const ex of this.exits) {
+      const [exx, exy] = this.px(ex.x, ex.z);
+      const d = Math.hypot(exx - cx, exy - cy);
+      if (d < bestD) {
+        best = ex;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  openFastTravel(exits: readonly FastTravelExit[], onPick: (exit: FastTravelExit) => void): void {
+    this.exits = exits;
+    this.onPickExit = onPick;
+    this.titleEl.innerHTML = 'PIPE FAST TRAVEL <span>click a green manhole exit or button · ESC to cancel</span>';
+    this.listEl.innerHTML = '';
+    this.listEl.style.display = '';
+    for (const ex of exits) {
+      const btn = document.createElement('button');
+      btn.textContent = ex.name;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        this.setOpen(false);
+        onPick(ex);
+      };
+      this.listEl.appendChild(btn);
+    }
+    this.open = true;
+    this.el.classList.add('on');
   }
 
   private toWorld(e: MouseEvent): Pt | null {
@@ -113,6 +159,10 @@ export class MapView {
 
   setOpen(v: boolean): void {
     this.open = v;
+    this.onPickExit = null;
+    this.exits = [];
+    this.titleEl.innerHTML = 'CITY MAP <span>M or ESC to close</span>';
+    this.listEl.style.display = 'none';
     this.el.classList.toggle('on', v);
   }
 
@@ -154,13 +204,25 @@ export class MapView {
       c.fill();
       c.fillText(p.name, px + 7, py + 4);
     }
-    if (this.hover) {
-      const [px, py] = this.px(this.hover[0], this.hover[1]);
-      c.strokeStyle = '#c0152a';
-      c.lineWidth = 2;
-      c.beginPath();
-      c.arc(px, py, 9, 0, 7);
-      c.stroke();
+    if (this.onPickExit) {
+      const hovered = this.hover ? this.nearestExit(this.hover[0], this.hover[1]) : null;
+      c.font = 'bold 13px ui-monospace, Menlo, monospace';
+      for (const ex of this.exits) {
+        const [px, py] = this.px(ex.x, ex.z);
+        const isHov = hovered === ex;
+        c.beginPath();
+        c.fillStyle = isHov ? '#80ff9f' : '#3fbf5a';
+        c.strokeStyle = '#14121c';
+        c.lineWidth = isHov ? 3 : 2;
+        c.arc(px, py, isHov ? 13 : 10, 0, 7);
+        c.fill();
+        c.stroke();
+        c.fillStyle = '#14121c';
+        c.fillText(ex.name, px + 14, py + 4);
+      }
+      this.cv.style.cursor = hovered ? 'pointer' : 'default';
+    } else {
+      this.cv.style.cursor = 'default';
     }
     const [rx, ry] = this.px(x, z);
     c.save();

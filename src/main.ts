@@ -3,12 +3,13 @@ import { Atmosphere } from './atmosphere';
 import { Sfx } from './audio';
 import { Cat } from './cat';
 import { Human } from './human';
-import { Fleet, setCarNight } from './cars';
+import { Car, Fleet, setCarNight } from './cars';
+import { Manhole, RatHQ } from './rathq';
 import { Trains } from './trains';
 import { CityCollider, makePoly } from './citycollider';
 import { buildBusStops } from './transit';
 import { InkPipeline, markHeat } from './ink';
-import { Rat, MAX_FUEL, MAX_CLOAK } from './rat';
+import { Rat, MAX_FUEL } from './rat';
 import { buildCity, loadCity } from './city';
 import { MapView } from './mapview';
 import { Judges, type Verdict } from './pageant';
@@ -274,9 +275,8 @@ function takeHit(fromX: number, fromZ: number, why: string) {
   });
   if (hearts <= 0) {
     hearts = MAX_HEARTS;
-    rat.spawn(world.spawn);
+    enterHQ();
     rat.hurt = 2.5;
-    camSnap = true;
     toast('CAUGHT · BACK TO THE SEWER', 2.4);
   } else {
     toast(lost ? `${why} · DROPPED ${lost} CHEESE` : why, 1.5);
@@ -285,35 +285,94 @@ function takeHit(fromX: number, fromZ: number, why: string) {
   drawCounts();
 }
 
-// ---- map: open with M, click to teleport ----
+// ---- map: open with M (no teleport; use manholes + Rat HQ pipes to fast travel) ----
 let camYaw = camYawInit;
 const LOOK_HOLD = 1.2; // seconds a manual look holds before the camera swings back behind the rat
 let lookHold = 0;
-const mapView = world.map
-  ? new MapView(world.map, (x, z) => {
-      // nearest open ground to the clicked spot (not inside a building or tree)
-      const bd = world.map!.bounds;
-      x = THREE.MathUtils.clamp(x, bd.x0 + 10, bd.x1 - 10);
-      z = THREE.MathUtils.clamp(z, bd.z0 + 10, bd.z1 - 10);
-      let best: [number, number] | null = null;
-      for (let r = 0; r <= 60 && !best; r += 1.5) {
-        for (let a = 0; a < (r ? 12 : 1) && !best; a++) {
-          const px = x + Math.cos(a * 0.5236) * r, pz = z + Math.sin(a * 0.5236) * r;
-          const y = world.collider.terrain(px, pz) + 0.6;
-          if (!world.collider.solidAt(px, y, pz, 0.35)) best = [px, pz];
-        }
-      }
-      const [px, pz] = best ?? [x, z];
-      rat.spawn(new THREE.Vector3(px, world.collider.ground(px, pz, world.collider.terrain(px, pz) + 1, 0.1, 0.25), pz));
-      camSnap = true;
-      mapView!.setOpen(false);
-      canvas.requestPointerLock?.();
-      toast('TELEPORTED', 1);
-    })
-  : null;
-/** loose cheese and the nest, for the map */
+const mapView = world.map ? new MapView(world.map, () => {}) : null;
+
+// ---- 8 manholes around the city + Rat HQ in the sewer ----
+const MANHOLE_NAMES = ['Rat HQ / Nest', 'Downtown', 'Midtown', 'Uptown', 'Docks', 'Park', 'Market', 'Industrial'];
+const manholes: Manhole[] = [
+  { id: 0, name: MANHOLE_NAMES[0], x: world.nest.x, y: world.collider.terrain(world.nest.x, world.nest.z), z: world.nest.z },
+];
+const manholeBeacons: THREE.Object3D[] = [world.beacon];
+{
+  const bd = world.map?.bounds ?? { x0: -180, x1: 180, z0: -180, z1: 180 };
+  const cx = (bd.x0 + bd.x1) / 2, cz = (bd.z0 + bd.z1) / 2;
+  const rx = (bd.x1 - bd.x0) * 0.34, rz = (bd.z1 - bd.z0) * 0.34;
+  const mhGeo = new THREE.CylinderGeometry(0.65, 0.65, 0.06, 16);
+  const mhMat = new THREE.MeshStandardMaterial({ color: 0x26292e, metalness: 0.5, roughness: 0.6 });
+  const ringGeo = new THREE.RingGeometry(0.68, 0.88, 24);
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x8fe39a, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
+  const pillarGeo = new THREE.CylinderGeometry(0.45, 0.45, 60, 16, 1, true);
+  const pillarMat = new THREE.MeshBasicMaterial({ color: 0x8fe39a, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+  for (let i = 1; i < 8; i++) {
+    const a = ((i - 1) / 7) * Math.PI * 2;
+    const x = THREE.MathUtils.clamp(cx + Math.cos(a) * rx, bd.x0 + 14, bd.x1 - 14);
+    const z = THREE.MathUtils.clamp(cz + Math.sin(a) * rz, bd.z0 + 14, bd.z1 - 14);
+    const y = world.collider.terrain(x, z);
+    manholes.push({ id: i, name: MANHOLE_NAMES[i], x, y, z });
+    const disc = new THREE.Mesh(mhGeo, mhMat);
+    disc.position.set(x, y + 0.03, z);
+    scene.add(disc);
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, y + 0.05, z);
+    scene.add(ring);
+    const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+    pillar.position.set(x, y + 30, z);
+    scene.add(pillar);
+    ink.hide.push(pillar);
+    manholeBeacons.push(pillar);
+  }
+}
+const ratHQ = new RatHQ(scene);
+let inHQ = false;
+let drivingCar: Car | null = null;
+
+function enterHQ(): void {
+  if (drivingCar) {
+    drivingCar.playerDriven = false;
+    drivingCar = null;
+    rat.group.visible = true;
+  }
+  inHQ = true;
+  ratHQ.group.visible = true;
+  rat.spawn(ratHQ.spawnPos.clone());
+  rat.yaw = Math.PI; // face north toward fridge and pipe hall
+  camYaw = 0; // camera behind rat looking north
+  camSnap = true;
+}
+
+function bankCheese(where: string): void {
+  if (carried <= 0) return;
+  banked += carried;
+  for (const c of world.cheese) if (c.state === 'carried') c.state = 'banked';
+  toast(`+${carried} CHEESE IN ${where}`);
+  showVerdict(judges.haul(carried));
+  carried = 0;
+  if (hearts < MAX_HEARTS) hearts++;
+  sfx.bank();
+  drawHearts();
+  drawCounts();
+  if (banked >= TOTAL_CHEESE && !won) {
+    won = true;
+    toast("AMERICA'S NEXT TOP RAT", 8);
+    rat.crown();
+    sfx.fanfare();
+  }
+}
+
+// Default spawn point: Rat HQ (unless debug URL params placed the rat in the city)
+{
+  const q = new URLSearchParams(location.search);
+  if (!q.has('at') && !q.has('climb') && !q.has('ped')) enterHQ();
+}
+
+/** loose cheese and manholes, for the map */
 function mapMarks(): { x: number; z: number; kind: 'cheese' | 'nest' }[] {
-  const out: { x: number; z: number; kind: 'cheese' | 'nest' }[] = [{ x: world.nest.x, z: world.nest.z, kind: 'nest' }];
+  const out: { x: number; z: number; kind: 'cheese' | 'nest' }[] = manholes.map((m) => ({ x: m.x, z: m.z, kind: 'nest' }));
   for (const c of world.cheese) if (c.state === 'free') out.push({ x: c.mesh.position.x, z: c.mesh.position.z, kind: 'cheese' });
   return out;
 }
@@ -326,27 +385,19 @@ function toggleMap(v = !mapView?.open): void {
 
 if (new URLSearchParams(location.search).has('openmap')) mapView?.setOpen(true); // debug
 
-const toggleCloak = () => {
-  if (mapView?.open) return;
-  if (rat.toggleCloak()) {
-    sfx.cloak(rat.cloaked);
-    $('disguise').classList.toggle('on', rat.disguised);
-    setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
-  }
-};
 const toggleVision = () => {
   if (mapView?.open) return;
   ink.thermal = !ink.thermal;
   sfx.vision(ink.thermal);
   $('vision').classList.toggle('on', ink.thermal);
-  setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
+  setTouchToggles(false, ink.thermal, rat.disguised);
 };
 const toggleDisguise = () => {
   if (mapView?.open) return;
   if (rat.toggleDisguise()) {
     sfx.disguise(rat.disguised);
     $('disguise').classList.toggle('on', rat.disguised);
-    setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
+    setTouchToggles(false, ink.thermal, rat.disguised);
     if (rat.disguised) toast('4 RATS IN A TRENCH COAT', 1.6);
   }
 };
@@ -354,6 +405,80 @@ const toggleDisguise = () => {
 // ---- input ----
 const debugLift = Number(new URLSearchParams(location.search).get('lift') ?? 0); // debug: aim the camera up to inspect the sky
 let camPitch = Number(new URLSearchParams(location.search).get('pitch') ?? 0.38);
+function toggleDrive(): void {
+  if (inHQ) {
+    if (ratHQ.nearPipe(rat.pos) && mapView) {
+      document.exitPointerLock?.();
+      mapView.openFastTravel(manholes, (m) => {
+        inHQ = false;
+        ratHQ.group.visible = false;
+        rat.spawn(new THREE.Vector3(m.x, m.y + 0.15, m.z));
+        camSnap = true;
+        canvas.requestPointerLock?.();
+        toast(`FAST TRAVELED: ${m.name.toUpperCase()}`);
+      });
+    }
+    return;
+  }
+  if (!drivingCar) {
+    for (const m of manholes) {
+      if (Math.hypot(rat.pos.x - m.x, rat.pos.z - m.z) < 1.3 && Math.abs(rat.pos.y - m.y) < 1.5) {
+        enterHQ();
+        toast('RAT HQ — FRIDGE & PIPES');
+        return;
+      }
+    }
+  }
+  if (drivingCar) {
+    const c = drivingCar;
+    c.playerDriven = false;
+    drivingCar = null;
+    rat.group.visible = true;
+    rat.pos.set(
+      c.pos.x - Math.cos(c.yaw) * (c.wid / 2 + 0.8),
+      c.pos.y + 0.1,
+      c.pos.z + Math.sin(c.yaw) * (c.wid / 2 + 0.8),
+    );
+    rat.speed = 0;
+    return;
+  }
+  let best: Car | null = null;
+  let bestD = Infinity;
+  for (const c of fleet.active) {
+    const d = Math.hypot(c.pos.x - rat.pos.x, c.pos.z - rat.pos.z);
+    const reach = c.len / 2 + 1.8;
+    if (d < reach && d < bestD) {
+      best = c;
+      bestD = d;
+    }
+  }
+  if (!best) {
+    const parked = fleet.stealParked(rat.pos.x, rat.pos.z, 4.0);
+    if (!parked) return;
+    drivingCar = parked;
+    rat.group.visible = false;
+    return;
+  }
+  if (best.hasDriver) {
+    best.hasDriver = false;
+    if (world.walkStarts.length) {
+      const h = new Human(gradient, world.walkNet, world.walkStarts[0], 1, scene, humans.length + 1);
+      h.pos.set(
+        best.pos.x - Math.cos(best.yaw) * (best.wid / 2 + 1.2),
+        best.pos.y,
+        best.pos.z + Math.sin(best.yaw) * (best.wid / 2 + 1.2),
+      );
+      markHeat(h.group);
+      scene.add(h.group);
+      humans.push(h);
+    }
+    toast('CARJACKED!');
+  }
+  best.playerDriven = true;
+  drivingCar = best;
+  rat.group.visible = false;
+}
+
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
   keys.add(e.code);
@@ -361,9 +486,9 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') toggleMap();
   if (e.code === 'Escape' && mapView?.open) mapView.setOpen(false);
   if (e.code === 'KeyN') atmo.skipHours(1);
-  if (e.code === 'KeyC') toggleCloak();
   if (e.code === 'KeyT') toggleDisguise();
   if (e.code === 'KeyV') toggleVision();
+  if (e.code === 'KeyF') toggleDrive();
   if (e.code === 'Backquote' || e.code === 'F3') {
     e.preventDefault();
     statsOn = !statsOn;
@@ -397,7 +522,7 @@ function pollGamepad(): void {
     sfx.init();
   }
 }
-initTouch(() => toggleMap(), toggleCloak, toggleVision, toggleDisguise);
+initTouch(() => toggleMap(), () => {}, toggleVision, toggleDisguise);
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 addEventListener('mousemove', (e) => {
@@ -437,8 +562,8 @@ const two = (n: number) => String(n).padStart(2, '0');
 const camDist = Number(new URLSearchParams(location.search).get('dist') ?? 2.7);
 const BASE_FOV = 60;
 let stepT = 0;
-let lastFuel = '', lastCloak = '', lastCloakState = '', lastClock = '', lastWx = '';
-let wasCloaked = false, wasDisguised = false;
+let lastFuel = '', lastClock = '', lastWx = '';
+let wasDisguised = false;
 let disguiseCamMix = 0;
 
 // ---- GTA-style minimap + street name ----
@@ -476,12 +601,13 @@ if (aerial) {
 }
 function clipCamera(from: THREE.Vector3, to: THREE.Vector3): void {
   if (aerial) return;
+  const col = inHQ ? ratHQ.collider : world.collider;
   camDir.copy(to).sub(from);
   const full = camDir.length();
   const steps = 14;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    if (world.collider.solidAt(from.x + camDir.x * t, from.y + camDir.y * t, from.z + camDir.z * t, 0.15)) {
+    if (col.solidAt(from.x + camDir.x * t, from.y + camDir.y * t, from.z + camDir.z * t, 0.15)) {
       // keep the camera at least 0.7 m out
       const keep = Math.max(0.7 / Math.max(full, 1e-3), (i - 1) / steps);
       to.copy(from).addScaledVector(camDir, Math.min(1, keep));
@@ -526,21 +652,42 @@ function frame(now: number) {
   if (aerial) {
     (scene.fog as THREE.Fog).near = 1e5;
     (scene.fog as THREE.Fog).far = 2e5;
+  } else if (inHQ) {
+    const fog = scene.fog as THREE.Fog;
+    fog.color.setHex(0x161c1a);
+    fog.near = 16;
+    fog.far = 42;
   }
   const env = atmo.env;
 
   const desktopCam = !touch.enabled && !pad.connected;
-  rat.update(
-    dt,
-    {
-      x: THREE.MathUtils.clamp((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + pad.x + touch.x, -1, 1),
-      z: THREE.MathUtils.clamp((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + pad.z + touch.z, -1, 1),
-      sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.sprint || touch.sprint,
-      jump: keys.has('Space') || pad.jump || touch.jump,
-      camYaw: desktopCam ? camYaw : undefined,
-    },
-    level,
-  );
+  const moveX = THREE.MathUtils.clamp((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + pad.x + touch.x, -1, 1);
+  const moveZ = THREE.MathUtils.clamp((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + pad.z + touch.z, -1, 1);
+  const jumpOrBrake = keys.has('Space') || pad.jump || touch.jump;
+
+  if (drivingCar) {
+    drivingCar.drive(dt, moveZ, moveX, jumpOrBrake);
+    rat.pos.set(drivingCar.pos.x, drivingCar.pos.y + 0.5, drivingCar.pos.z);
+    rat.yaw = drivingCar.yaw;
+  } else {
+    rat.update(
+      dt,
+      {
+        x: moveX,
+        z: moveZ,
+        sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.sprint || touch.sprint,
+        jump: jumpOrBrake,
+        camYaw: desktopCam ? camYaw : undefined,
+      },
+      inHQ ? ratHQ.level : level,
+    );
+    if (inHQ) {
+      ratHQ.update(t);
+      if (Math.hypot(rat.pos.x - ratHQ.fridgePos.x, rat.pos.z - ratHQ.fridgePos.z) < 1.8 && carried > 0) {
+        bankCheese('THE FRIDGE');
+      }
+    }
+  }
   // ---- auto-orient: ease the camera round behind the way the rat faces (touch / gamepad only; desktop uses free GTA mouse camera) ----
   {
     const behind = rat.yaw + Math.PI;
@@ -563,100 +710,88 @@ function frame(now: number) {
   }
   sfx.setWind(rat.flying ? 1 : rat.grounded ? 0 : Math.min(1, Math.abs(rat.vy) / 20));
 
-  // ---- cats ----
-  const sight = 9 + 5 * env.night;
-  for (const cat of cats) {
-    const was = cat.state;
-    if (cat.update(dt, rat, world.collider, { sight, night: env.night })) takeHit(cat.pos.x, cat.pos.z, 'CAT!');
-    if (was !== 'alert' && cat.state === 'alert') {
-      sfx.hiss();
-      sfx.sting();
+  if (!inHQ) {
+    // ---- cats ----
+    const sight = 9 + 5 * env.night;
+    for (const cat of cats) {
+      const was = cat.state;
+      if (cat.update(dt, rat, world.collider, { sight, night: env.night })) takeHit(cat.pos.x, cat.pos.z, 'CAT!');
+      if (was !== 'alert' && cat.state === 'alert') {
+        sfx.hiss();
+        sfx.sting();
+      }
     }
-  }
 
-  // ---- pasture livestock: cows flee the rat, bulls charge ----
-  const bullHit = world.livestock?.update(dt, rat);
-  if (bullHit) takeHit(bullHit.hitX, bullHit.hitZ, 'BULL!');
+    // ---- pasture livestock: cows flee the rat, bulls charge ----
+    const bullHit = world.livestock?.update(dt, rat);
+    if (bullHit) takeHit(bullHit.hitX, bullHit.hitZ, 'BULL!');
 
-  setCarNight(env.night);
-  sfx.setTrain(trains.update(dt, rat.pos, env.night));
-  // ---- cars + pedestrians: many exist, but only those near the rat are shown and simulated ----
-  // (off-screen agents freeze in place; hysteresis stops them flickering at the edge)
-  const near = (p: THREE.Vector3, r: number, on: boolean) => {
-    const d = Math.hypot(p.x - rat.pos.x, p.z - rat.pos.z);
-    return d < (on ? r * 1.15 : r);
-  };
-  fleet.activate(rat.pos.x, rat.pos.z, CAR_RADIUS);
-  for (const c of fleet.active) {
-    if (c.update(dt, rat)) {
-      takeHit(c.pos.x, c.pos.z, 'RUN OVER!');
+    setCarNight(env.night);
+    sfx.setTrain(trains.update(dt, rat.pos, env.night));
+    // ---- cars + pedestrians: many exist, but only those near the rat are shown and simulated ----
+    // (off-screen agents freeze in place; hysteresis stops them flickering at the edge)
+    const near = (p: THREE.Vector3, r: number, on: boolean) => {
+      const d = Math.hypot(p.x - rat.pos.x, p.z - rat.pos.z);
+      return d < (on ? r * 1.15 : r);
+    };
+    fleet.activate(rat.pos.x, rat.pos.z, CAR_RADIUS);
+    for (const c of fleet.active) {
+      if (c.update(dt, rat)) {
+        takeHit(c.pos.x, c.pos.z, 'RUN OVER!');
+      }
     }
-  }
-  fleet.render(camera);
+    fleet.render(camera);
 
-  crowd.update(dt, t, rat);
-  humans.forEach((h) => {
-    h.setActive(near(h.pos, PED_RADIUS, h.active));
-    const res = h.update(dt, rat, t);
-    if (res.fired) sfx.gunshot();
-    if (res.hit) takeHit(h.pos.x, h.pos.z, 'SHOT!');
-  });
-  // the stores' automatic doors open for the rat and for anyone walking by
-  if (world.doors) {
-    doorWatch.length = 0;
-    doorWatch.push(rat.pos);
-    for (const h of humans) if (h.active) doorWatch.push(h.pos);
-    const d = world.doors.update(dt, doorWatch);
-    if (d < 14) sfx.doorSlide(d);
-  }
-
-  // ---- the judges are watching ----
-  for (const v of judges.update(dt, rat, fleet.cars, cats)) {
-    if (v.name === 'NEAR MISS') {
-      sfx.whoosh();
-      slowmo = 0.35 + v.quality * 0.35;
+    crowd.update(dt, t, rat);
+    humans.forEach((h) => {
+      h.setActive(near(h.pos, PED_RADIUS, h.active));
+      const res = h.update(dt, rat, t);
+      if (res.fired) sfx.gunshot();
+      if (res.hit) takeHit(h.pos.x, h.pos.z, 'SHOT!');
+    });
+    // the stores' automatic doors open for the rat and for anyone walking by
+    if (world.doors) {
+      doorWatch.length = 0;
+      doorWatch.push(rat.pos);
+      for (const h of humans) if (h.active) doorWatch.push(h.pos);
+      const d = world.doors.update(dt, doorWatch);
+      if (d < 14) sfx.doorSlide(d);
     }
-    showVerdict(v);
-  }
 
-  // ---- cheese: bob, spin, pick up ----
-  for (const c of world.cheese) {
-    if (c.state !== 'free') continue;
-    c.mesh.rotation.y += dt * 2;
-    c.mesh.position.y = c.baseY + Math.sin(t * 2 + c.mesh.position.x) * 0.05;
-    const dx = c.mesh.position.x - rat.pos.x;
-    const dz = c.mesh.position.z - rat.pos.z;
-    const dy = c.mesh.position.y - (rat.pos.y + 0.15);
-    if (dx * dx + dz * dz + dy * dy < 0.3) {
-      c.state = 'carried';
-      c.mesh.visible = false;
-      carried++;
-      sfx.pickup();
-      drawCounts();
+    // ---- the judges are watching ----
+    for (const v of judges.update(dt, rat, fleet.cars, cats)) {
+      if (v.name === 'NEAR MISS') {
+        sfx.whoosh();
+        slowmo = 0.35 + v.quality * 0.35;
+      }
+      showVerdict(v);
     }
-  }
 
-  // ---- the nest: stand on the manhole to bank what you're carrying ----
-  const nd = Math.hypot(rat.pos.x - world.nest.x, rat.pos.z - world.nest.z);
-  if (nd < 0.9 && rat.pos.y < 0.5 && carried > 0) {
-    banked += carried;
-    for (const c of world.cheese) if (c.state === 'carried') c.state = 'banked';
-    toast(`+${carried} CHEESE IN THE NEST`);
-    showVerdict(judges.haul(carried));
-    carried = 0;
-    if (hearts < MAX_HEARTS) hearts++;
-    sfx.bank();
-    drawHearts();
-    drawCounts();
-    if (banked >= TOTAL_CHEESE && !won) {
-      won = true;
-      toast("AMERICA'S NEXT TOP RAT", 8);
-      rat.crown();
-      sfx.fanfare();
+    // ---- cheese: bob, spin, pick up ----
+    for (const c of world.cheese) {
+      if (c.state !== 'free') continue;
+      c.mesh.rotation.y += dt * 2;
+      c.mesh.position.y = c.baseY + Math.sin(t * 2 + c.mesh.position.x) * 0.05;
+      const dx = c.mesh.position.x - rat.pos.x;
+      const dz = c.mesh.position.z - rat.pos.z;
+      const dy = c.mesh.position.y - (rat.pos.y + 0.15);
+      if (dx * dx + dz * dz + dy * dy < 0.3) {
+        c.state = 'carried';
+        c.mesh.visible = false;
+        carried++;
+        sfx.pickup();
+        drawCounts();
+      }
     }
+
+    // ---- the nest: stand on the manhole to bank what you're carrying ----
+    const nd = Math.hypot(rat.pos.x - world.nest.x, rat.pos.z - world.nest.z);
+    if (nd < 0.9 && rat.pos.y < 0.5 && carried > 0) bankCheese('THE NEST');
+    const pulse = 1 + Math.sin(t * 3) * 0.05;
+    for (const b of manholeBeacons) b.scale.set(pulse, 1, pulse);
+  } else {
+    sfx.setTrain(0);
   }
-  const pulse = 1 + Math.sin(t * 3) * 0.05;
-  world.beacon.scale.set(pulse, 1, pulse);
 
   // ---- HUD ----
   mapView?.drawMinimap(minimapEl, rat.pos.x, rat.pos.z, camYaw, rat.yaw, mapMarks());
@@ -664,24 +799,11 @@ function frame(now: number) {
   // (only touch the DOM when a value actually changes: style writes every frame cost layout time)
   const fuel = `${Math.round((rat.fuel / MAX_FUEL) * 100)}%`;
   if (fuel !== lastFuel) $('fuelbar').style.width = lastFuel = fuel;
-  if (wasCloaked && !rat.cloaked && rat.cloakCooldown > 0) {
-    sfx.cloak(false);
-    setTouchToggles(false, ink.thermal, rat.disguised);
-  }
-  wasCloaked = rat.cloaked;
   if (wasDisguised !== rat.disguised) {
     if (wasDisguised && !rat.disguised) sfx.disguise(false);
     wasDisguised = rat.disguised;
     $('disguise').classList.toggle('on', rat.disguised);
-    setTouchToggles(rat.cloaked, ink.thermal, rat.disguised);
-  }
-  const cloakPct = `${Math.round((rat.cloak / MAX_CLOAK) * 100)}%`;
-  if (cloakPct !== lastCloak) $('cloakbar').style.width = lastCloak = cloakPct;
-  const cloakState = rat.cloaked ? 'on' : rat.cloakCooldown > 0 ? 'cd' : '';
-  if (cloakState !== lastCloakState) {
-    lastCloakState = cloakState;
-    $('cloak').classList.toggle('on', rat.cloaked);
-    $('cloak').classList.toggle('cd', rat.cloakCooldown > 0);
+    setTouchToggles(false, ink.thermal, rat.disguised);
   }
   if (toastTimer > 0 && (toastTimer -= realDt) <= 0) $('toast').classList.remove('on');
   if (judgeTimer > 0 && (judgeTimer -= realDt) <= 0) $('judges').classList.remove('on');
@@ -693,7 +815,7 @@ function frame(now: number) {
 
   // ---- follow camera (orbit behind the rat, smoothly lifting when tall in a trench coat) ----
   disguiseCamMix += ((rat.disguised ? 1 : 0) - disguiseCamMix) * Math.min(1, realDt * 6);
-  const dist = camDist + disguiseCamMix * 1.55;
+  const dist = camDist + disguiseCamMix * 1.55 + (drivingCar ? 3.5 : 0);
   lookAt.set(rat.pos.x, rat.pos.y + 0.28 + disguiseCamMix * 0.95 + debugLift, rat.pos.z);
   camPos.set(
     lookAt.x + Math.sin(camYaw) * Math.cos(camPitch) * dist,

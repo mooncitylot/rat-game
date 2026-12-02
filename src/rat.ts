@@ -7,7 +7,7 @@ const STEP = 0.25; // max ledge the rat scrambles up without jumping (a curb is 
 const GRAVITY = 26;
 const TURN_RATE = 3.4; // rad/s at full left/right input
 const JUMP = 8.2;
-export const MAX_FUEL = 3; // seconds of rotor lift
+export const MAX_FUEL = 1; // seconds of rotor lift
 export const MAX_CLOAK = 5; // seconds of active camouflage
 const RECLOAK = 0.8; // cloak/sec regained while uncloaked
 const CLOAK_COOLDOWN = 2.5; // lockout seconds if cloak drains to zero
@@ -98,14 +98,7 @@ export class Rat {
 
   /** Toggle Predator-style active camouflage. Returns whether cloak state changed. */
   toggleCloak(): boolean {
-    if (this.cloaked) {
-      this.cloaked = false;
-      return true;
-    }
-    if (this.cloakCooldown > 0 || this.cloak < 0.35) return false;
-    if (this.disguisePhase !== 'off') this.cancelDisguise();
-    this.cloaked = true;
-    return true;
+    return false;
   }
 
   /** Summon 3 helper rats to stack into a trench coat & fedora human disguise (or scatter them). */

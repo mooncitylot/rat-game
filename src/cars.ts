@@ -131,6 +131,8 @@ export class Car {
   readonly pos = new THREE.Vector3();
   active = true;
   speed = 0;
+  hasDriver = true;
+  playerDriven = false;
   private lane: number;
   private dir: 1 | -1;
   private s: number;
@@ -222,6 +224,19 @@ export class Car {
   }
 
   update(dt: number, rat: Rat): boolean {
+    if (this.playerDriven) return false;
+    if (!this.hasDriver) {
+      if (Math.abs(this.speed) > 0.05) {
+        this.speed *= Math.max(0, 1 - dt * 3);
+        this.pos.x += Math.sin(this.yaw) * this.speed * dt;
+        this.pos.z += Math.cos(this.yaw) * this.speed * dt;
+        this.pos.y = this.fleet.terrainAt(this.pos.x, this.pos.z) + 0.06;
+        this.group.position.copy(this.pos);
+      } else {
+        this.speed = 0;
+      }
+      return false;
+    }
     // slow for traffic ahead and for a rat in the road
     let want = this.top;
     const g = this.gap();
@@ -277,6 +292,41 @@ export class Car {
       if (Math.abs(lx) < this.wid / 2 + 0.2 && Math.abs(ly) < this.len / 2 + 0.2) return true;
     }
     return false;
+  }
+
+  drive(dt: number, throttle: number, steer: number, handbrake: boolean): void {
+    const maxFwd = this.kind === 'bus' ? 14 : 22;
+    const maxRev = -8;
+    const accel = this.kind === 'bus' ? 8 : 14;
+    const brake = 22;
+
+    if (handbrake) {
+      this.speed *= Math.max(0, 1 - dt * 5);
+    } else if (throttle > 0.05) {
+      if (this.speed < 0) this.speed = Math.min(0, this.speed + brake * dt);
+      else this.speed = Math.min(maxFwd, this.speed + throttle * accel * dt);
+    } else if (throttle < -0.05) {
+      if (this.speed > 0) this.speed = Math.max(0, this.speed - brake * dt);
+      else this.speed = Math.max(maxRev, this.speed + throttle * accel * 0.7 * dt);
+    } else {
+      this.speed *= Math.max(0, 1 - dt * 1.6);
+    }
+
+    const brk = handbrake || (throttle < -0.05 && this.speed > 0.2);
+    if (brk !== this.braking) {
+      this.braking = brk;
+      for (const t of this.tails) t.material = brk ? shared!.brake : shared!.tail;
+    }
+
+    const turnRate = (this.kind === 'bus' ? 1.5 : 2.2) * Math.min(1, Math.abs(this.speed) / 4);
+    const dirSign = this.speed >= -0.05 ? 1 : -1;
+    this.yaw -= steer * turnRate * dirSign * dt;
+
+    this.pos.x += Math.sin(this.yaw) * this.speed * dt;
+    this.pos.z += Math.cos(this.yaw) * this.speed * dt;
+    this.pos.y = this.fleet.terrainAt(this.pos.x, this.pos.z) + 0.06;
+    this.group.position.copy(this.pos);
+    this.group.rotation.y = this.yaw;
   }
 
   private turnAround(L: Lane): void {
@@ -522,7 +572,51 @@ export class Fleet {
     });
     return out;
   }
+
+  stealParked(x: number, z: number, reach = 4.0): Car | null {
+    let bestLot: ParkedLot | null = null;
+    let bestIdx = -1;
+    let bestD = Infinity;
+    for (const lot of parkedLots) {
+      for (let i = 0; i < lot.spots.length; i++) {
+        if (lot.taken[i]) continue;
+        const s = lot.spots[i];
+        const d = Math.hypot(s.x - x, s.z - z);
+        if (d < reach && d < bestD) {
+          bestLot = lot;
+          bestIdx = i;
+          bestD = d;
+        }
+      }
+    }
+    if (!bestLot || bestIdx < 0) return null;
+    bestLot.taken[bestIdx] = true;
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const im of bestLot.meshes) {
+      im.setMatrixAt(bestIdx, zero);
+      im.instanceMatrix.needsUpdate = true;
+    }
+    const s = bestLot.spots[bestIdx];
+    const car = new Car(null!, this, 0, 0, 1, bestIdx, 'car');
+    car.pos.set(s.x, s.y, s.z);
+    car.yaw = s.yaw;
+    car.color = COLORS[(bestIdx * 7 + bestLot.seed) % COLORS.length];
+    car.hasDriver = false;
+    car.playerDriven = true;
+    car.active = true;
+    this.cars.push(car);
+    this.active.push(car);
+    return car;
+  }
 }
+
+interface ParkedLot {
+  spots: { x: number; y: number; z: number; yaw: number }[];
+  meshes: THREE.InstancedMesh[];
+  taken: boolean[];
+  seed: number;
+}
+const parkedLots: ParkedLot[] = [];
 
 /**
  * Parked cars (store lots, the gas pumps): the same body as the traffic, as static instanced meshes.
@@ -543,6 +637,7 @@ export function parkedCars(spots: { x: number; y: number; z: number; yaw: number
     [wheels(k.hub, 0.01), k.hubM, false],
   ];
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), c = new THREE.Color();
+  const meshes: THREE.InstancedMesh[] = [];
   parts.forEach(([g, mat, shadow], pi) => {
     const im = new THREE.InstancedMesh(g, mat, spots.length);
     spots.forEach((s, i) => {
@@ -551,8 +646,10 @@ export function parkedCars(spots: { x: number; y: number; z: number; yaw: number
     });
     im.castShadow = shadow;
     im.receiveShadow = true;
+    meshes.push(im);
     group.add(im);
   });
+  parkedLots.push({ spots, meshes, taken: spots.map(() => false), seed });
   return group;
 }
 
